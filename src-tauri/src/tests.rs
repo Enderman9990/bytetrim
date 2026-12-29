@@ -778,3 +778,19 @@ async fn very_low_targets_scale_down_instead_of_refusing() {
         .unwrap_err();
     assert!(error.contains("at least 0."), "{error}");
 }
+
+#[test]
+fn update_folder_is_new_and_private() {
+    let parent = std::env::temp_dir();
+    let first = crate::update::private_dir(&parent).unwrap();
+    let second = crate::update::private_dir(&parent).unwrap();
+    assert_ne!(first, second);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&first).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+    std::fs::remove_dir(first).unwrap();
+    std::fs::remove_dir(second).unwrap();
+}

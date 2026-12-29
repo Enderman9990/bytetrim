@@ -111,6 +111,22 @@ fn remove(path: &Path) {
     }
 }
 
+/// A new folder only this user can write to, under an unguessable name. The
+/// package waits here to be installed as root, so no one else may swap it.
+pub fn private_dir(parent: &Path) -> Result<PathBuf, String> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|e| e.to_string())?;
+    let name: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let dir = parent.join(format!("bytetrim-update-{name}"));
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    // Not recursive: an existing folder is an error, never reused.
+    builder.create(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
 /// Put `new` where `target` is. A running program can be renamed but not
 /// overwritten on Windows, so the old one is moved aside first.
 fn swap(new: &Path, target: &Path) -> Result<(), String> {
@@ -172,21 +188,23 @@ pub fn apply(release: &Release, target: &Target, progress: &dyn Fn(f64)) -> Resu
             result
         }
         Target::Deb => {
-            let dir = std::env::temp_dir().join(format!("bytetrim-update-{}", std::process::id()));
-            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let package = dir.join("bytetrim.deb");
-            install::fetch(&release.url, &release.sha256, &package, progress)?;
-            // The desktop shows its own password prompt.
-            let status = std::process::Command::new("pkexec")
-                .args(["dpkg", "-i"])
-                .arg(&package)
-                .status()
-                .map_err(|e| format!("Could not start the installer: {e}"))?;
+            let dir = private_dir(&std::env::temp_dir())?;
+            let result = (|| {
+                let package = dir.join("bytetrim.deb");
+                install::fetch(&release.url, &release.sha256, &package, progress)?;
+                // The desktop shows its own password prompt.
+                let status = std::process::Command::new("pkexec")
+                    .args(["dpkg", "-i"])
+                    .arg(&package)
+                    .status()
+                    .map_err(|e| format!("Could not start the installer: {e}"))?;
+                status
+                    .success()
+                    .then_some(())
+                    .ok_or_else(|| "The update was not installed".into())
+            })();
             remove(&dir);
-            status
-                .success()
-                .then_some(())
-                .ok_or_else(|| "The update was not installed".into())
+            result
         }
     }
 }
