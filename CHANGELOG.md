@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.5
+
+- Video tools on each video: remove the sound, save it as MP3, or rotate, mirror, crop and resize.
+- Save a part of a video as a GIF from the timeline.
+- Dropping a folder on the Convert tab now adds the files inside.
+- A screen error now shows a message with a way out instead of a blank window, and the app can still update itself.
+- Every release is now opened twice on all three systems before it is published.
+
 ## 1.0.4
 
 - Fixed: 1.0.3 opened to a blank window from the second launch on. A blank 1.0.3 cannot update itself, so download 1.0.4 and run it over the old one. Your settings are kept.

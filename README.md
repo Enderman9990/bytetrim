@@ -33,6 +33,7 @@ ByteTrim is free and open source under the [MIT License](LICENSE).
 - **Share links**: send results through a temporary Cloudflare tunnel, active only while ByteTrim is running.
 - **5-second preview**: see how a video will look, and roughly how big it will be, before encoding all of it.
 - **Right-click compress**: "Compress with ByteTrim" in your file manager, with a small popup or silently. On Windows 11 it is under "Show more options".
+- **Video tools**: remove or extract sound, make a GIF, rotate, crop and resize.
 - **Convert**: a second tab that turns video, audio and pictures into other formats using FFmpeg.
 - **Cut timeline**: pick the part to keep from a strip of thumbnails.
 - **Clipboard**: Ctrl+V adds copied files or a screenshot; copy results straight back.

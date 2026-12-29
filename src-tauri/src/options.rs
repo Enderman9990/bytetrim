@@ -95,6 +95,16 @@ pub struct TrimOptions {
 /// Create an empty `<stem>_trimmed[_n].<ext>` file and return its path.
 /// `create_new` guarantees an existing file is never overwritten.
 pub fn reserve_output(input: &Path, dir: Option<&str>, ext: &str) -> Result<PathBuf, String> {
+    reserve_named(input, dir, "trimmed", ext)
+}
+
+/// The same for `<stem>_<kind>[_n].<ext>`.
+pub fn reserve_named(
+    input: &Path,
+    dir: Option<&str>,
+    kind: &str,
+    ext: &str,
+) -> Result<PathBuf, String> {
     let dir = match dir.filter(|d| !d.is_empty()) {
         Some(d) => PathBuf::from(d),
         None => input
@@ -112,12 +122,12 @@ pub fn reserve_output(input: &Path, dir: Option<&str>, ext: &str) -> Result<Path
         } else {
             format!("_{n}")
         };
-        let path = dir.join(format!("{stem}_trimmed{suffix}.{ext}"));
+        let path = dir.join(format!("{stem}_{kind}{suffix}.{ext}"));
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(_) => return Ok(path),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(format!("Cannot write to {}: {e}", dir.display())),
         }
     }
-    Err("Too many existing _trimmed files".into())
+    Err(format!("Too many existing _{kind} files"))
 }

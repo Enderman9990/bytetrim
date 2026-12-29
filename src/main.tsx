@@ -6,10 +6,11 @@ import "@fontsource-variable/space-grotesk";
 import "./styles.css";
 import App from "./App";
 import Quick from "./Quick";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { restoreSettings } from "./storage";
 
 restoreSettings().then(() => ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    {location.hash === "#quick" ? <Quick /> : <App />}
+    <ErrorBoundary>{location.hash === "#quick" ? <Quick /> : <App />}</ErrorBoundary>
   </React.StrictMode>,
 ));

@@ -1,7 +1,8 @@
-import { Check, Scissors, X } from "@phosphor-icons/react";
+import { Check, FolderOpen, Gif, Scissors, X } from "@phosphor-icons/react";
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
-import { parseTime, type Item } from "../types";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { useEffect, useRef, useState } from "react";
+import { parseTime, type Item, type Options } from "../types";
 
 const clock = (s: number) => {
   const tenths = Math.round(s * 10);
@@ -13,6 +14,7 @@ const clock = (s: number) => {
 export function Timeline(props: {
   item: Item;
   customPath: string | null;
+  options: Options;
   onApply: (clip: { from: string; to: string }) => void;
   onClose: () => void;
 }) {
@@ -23,6 +25,33 @@ export function Timeline(props: {
   const [frames, setFrames] = useState<string[]>([]);
   const video = item.info.kind === "video";
   const gap = Math.min(0.5, total);
+  const [making, setMaking] = useState(false);
+  const [gif, setGif] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const job = useRef<string | null>(null);
+  const close = () => {
+    if (job.current) invoke("cancel_job", { id: job.current });
+    props.onClose();
+  };
+  const saveGif = async () => {
+    job.current = `gif-${crypto.randomUUID()}`;
+    setMaking(true);
+    setGif(null);
+    setError(null);
+    try {
+      const saved = await invoke<{ outputPath: string }>("edit_video", {
+        id: job.current,
+        path: item.info.path,
+        options: { tool: "gif", clipStart: from, clipEnd: to, stripMetadata: props.options.stripMetadata, outputDir: props.options.outputDir },
+        customPath,
+      });
+      setGif(saved.outputPath);
+    } catch (e) {
+      if (String(e) !== "Cancelled") setError(String(e));
+    }
+    job.current = null;
+    setMaking(false);
+  };
 
   useEffect(() => {
     if (!video) return;
@@ -49,12 +78,12 @@ export function Timeline(props: {
   );
 
   return (
-    <div className="fixed inset-0 z-20 flex animate-fade items-center justify-center bg-black/50" onKeyDown={(e) => e.key === "Escape" && props.onClose()}>
+    <div className="fixed inset-0 z-20 flex animate-fade items-center justify-center bg-black/50" onKeyDown={(e) => e.key === "Escape" && close()}>
       <div role="dialog" aria-modal="true" aria-label="Cut timeline" className="flex w-[640px] max-w-[94%] animate-pop flex-col gap-3 rounded-xl border border-line bg-card p-4 shadow-lg">
         <div className="flex items-center gap-2">
           <Scissors size={16} weight="bold" />
           <h2 className="min-w-0 flex-1 truncate font-display font-semibold">Keep a part · {item.info.name}</h2>
-          <button className="icon-btn" aria-label="Close" autoFocus onClick={props.onClose}>
+          <button className="icon-btn" aria-label="Close" autoFocus onClick={close}>
             <X size={14} />
           </button>
         </div>
@@ -70,8 +99,19 @@ export function Timeline(props: {
         </div>
         {handle("From", from, (v) => setFrom(Math.max(0, Math.min(v, to - gap))))}
         {handle("To", to, (v) => setTo(Math.min(total, Math.max(v, from + gap))))}
+        {error && <p className="rounded-md border border-line bg-canvas p-2 select-text">{error}</p>}
+        {gif && (
+          <button className="btn animate-rise" onClick={() => revealItemInDir(gif).catch(console.error)}>
+            <FolderOpen size={14} /> Saved {gif.split(/[\\/]/).pop()} · Show in folder
+          </button>
+        )}
         <div className="flex items-center gap-2">
           <span className="mr-auto text-muted">Keeping {clock(to - from)}</span>
+          {video && (
+            <button className="btn" disabled={making} onClick={saveGif}>
+              <Gif size={14} /> {making ? "Making GIF…" : "Save as GIF"}
+            </button>
+          )}
           <button className="btn" onClick={() => (setFrom(0), setTo(total))}>Whole file</button>
           <button className="btn btn-primary" onClick={apply}>
             <Check size={14} weight="bold" /> Apply

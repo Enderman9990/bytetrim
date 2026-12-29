@@ -69,6 +69,21 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
+/// For the converter: files stay as given, since FFmpeg reads far more than
+/// the list below; folders become the media inside them.
+pub fn expand(paths: &[String]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for path in paths {
+        if Path::new(path).is_dir() {
+            let inside = collect(std::slice::from_ref(path));
+            out.extend(inside.into_iter().filter(|f| kind_of(f) != Some(Kind::Pdf)));
+        } else {
+            out.push(PathBuf::from(path));
+        }
+    }
+    out
+}
+
 /// Expand dropped files and folders into a flat, sorted list of supported media.
 pub fn collect(paths: &[String]) -> Vec<PathBuf> {
     fn walk(path: &Path, depth: u8, out: &mut Vec<PathBuf>) {

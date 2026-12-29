@@ -2,6 +2,7 @@ import { Convert, type ConvertItem } from "./components/Convert";
 import { ImagePreviewDialog } from "./components/ImagePreviewDialog";
 import { Presets, type Preset } from "./components/Presets";
 import { Timeline } from "./components/Timeline";
+import { VideoTools } from "./components/VideoTools";
 import { PreviewDialog } from "./components/PreviewDialog";
 import { CloseDialog } from "./components/CloseDialog";
 import { UpdateDialog, type Update } from "./components/UpdateDialog";
@@ -74,11 +75,18 @@ export default function App() {
   const [silent, setSilent] = useStored("bytetrim.silent", false);
   const [timeline, setTimeline] = useState<Item | null>(null);
   const started = useRef(0);
+  const [tools, setTools] = useState<Item | null>(null);
+  // Effects only run if the screen drew, so this tells the backend it did.
+  useEffect(() => {
+    invoke("ui_ready").catch(console.warn);
+  }, []);
   const [tab, setTab] = useState<"trim" | "convert">("trim");
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const [converting, setConverting] = useState<ConvertItem[]>([]);
-  const addConversions = useCallback((paths: string[]) => {
+  const addConversions = useCallback(async (dropped: string[]) => {
+    // Folders become the files inside them.
+    const paths = await invoke<string[]>("expand_files", { paths: dropped }).catch(() => dropped);
     setConverting((list) => [
       ...list,
       ...paths.filter((p) => !list.some((i) => i.path === p)).map<ConvertItem>((path) => ({ path, status: "ready", percent: 0 })),
@@ -457,10 +465,13 @@ export default function App() {
         <Timeline
           item={timeline}
           customPath={ffmpegPath}
+          options={options}
           onApply={(clip) => update(timeline.id, { clip, status: "ready", result: undefined, error: undefined })}
           onClose={() => setTimeline(null)}
         />
       )}
+
+      {tools && <VideoTools item={tools} options={options} customPath={ffmpegPath} onClose={() => setTools(null)} />}
 
       {previewing?.item.info.kind === "image" && (
         <ImagePreviewDialog item={previewing.item} options={previewing.options} onClose={() => setPreviewing(null)} />
@@ -566,6 +577,7 @@ export default function App() {
                     }
               }
               onTimeline={(id) => setTimeline(items.find((i) => i.id === id) ?? null)}
+              onTools={(id) => setTools(items.find((i) => i.id === id) ?? null)}
               onRemove={(id) => setItems((l) => l.filter((i) => i.id !== id))}
               // A new cut makes the previous result stale.
               onClip={(id, clip) => update(id, { clip, status: "ready", result: undefined, error: undefined })}

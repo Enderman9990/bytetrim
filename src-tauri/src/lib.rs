@@ -1,6 +1,7 @@
 //! ByteTrim backend: Tauri commands over the compression modules.
 
 mod convert;
+mod edit;
 mod extras;
 mod ffmpeg;
 mod install;
@@ -25,7 +26,9 @@ mod tests;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow};
@@ -263,6 +266,47 @@ async fn convert_file(
 }
 
 #[tauri::command]
+async fn expand_files(paths: Vec<String>) -> Result<Vec<String>, String> {
+    let files = tauri::async_runtime::spawn_blocking(move || probe::expand(&paths))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(files.iter().map(|f| f.display().to_string()).collect())
+}
+
+#[tauri::command]
+async fn edit_video(
+    app: AppHandle,
+    jobs: State<'_, Jobs>,
+    id: String,
+    path: String,
+    options: edit::EditOptions,
+    custom_path: Option<String>,
+) -> Result<Converted, String> {
+    let tools = ffmpeg::resolve(custom_path.as_deref())?;
+    let cancel = CancellationToken::new();
+    jobs.0.lock().unwrap().insert(id.clone(), cancel.clone());
+    let emit = |percent: f64, stage: &str| {
+        let _ = app.emit(
+            "edit-progress",
+            ProgressEvent {
+                id: &id,
+                percent,
+                stage,
+            },
+        );
+    };
+    let input = PathBuf::from(&path);
+    let result = edit::process(&tools, &input, &options, &cancel, &emit).await;
+    jobs.0.lock().unwrap().remove(&id);
+    let output = result?;
+    let size = fs::metadata(&output).map_err(|e| e.to_string())?.len();
+    Ok(Converted {
+        output_path: output.display().to_string(),
+        size_label: probe::format_size(size),
+    })
+}
+
+#[tauri::command]
 fn notify(app: AppHandle, title: String, body: String) {
     // A missing notification service is not worth an error.
     let _ = app.notification().builder().title(title).body(body).show();
@@ -442,13 +486,58 @@ struct Updated {
     version: String,
 }
 
+/// Set once the main screen has drawn itself.
+static UI_READY: AtomicBool = AtomicBool::new(false);
+/// One update at a time, and none after one has been installed.
+static UPDATING: AtomicBool = AtomicBool::new(false);
+
 /// Install a newer release if there is one. The UI shows progress and restarts.
 #[tauri::command]
 async fn update_app(app: AppHandle) -> Result<Option<Updated>, String> {
     // A development build must never overwrite itself with a release.
-    if cfg!(debug_assertions) {
+    if cfg!(debug_assertions) || UPDATING.swap(true, Ordering::SeqCst) {
         return Ok(None);
     }
+    let result = newer_release(app).await;
+    if !matches!(result, Ok(Some(_))) {
+        UPDATING.store(false, Ordering::SeqCst);
+    }
+    result
+}
+
+/// The screen is broken or never appeared, so update and restart from here.
+async fn recover(app: AppHandle) {
+    if matches!(update_app(app.clone()).await, Ok(Some(_))) {
+        app.request_restart();
+    }
+}
+
+#[tauri::command]
+fn ui_ready() {
+    UI_READY.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+async fn ui_broken(app: AppHandle) {
+    recover(app).await;
+}
+
+/// Release check: the screen must appear, or the build is not published.
+fn check_screen() -> ! {
+    for _ in 0..600 {
+        if UI_READY.load(Ordering::SeqCst) {
+            // Long enough for the first settings to be written.
+            std::thread::sleep(Duration::from_secs(2));
+            println!("Screen check passed");
+            std::process::exit(0);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    eprintln!("Screen check failed: the window stayed blank");
+    std::process::exit(1);
+}
+
+async fn newer_release(app: AppHandle) -> Result<Option<Updated>, String> {
     let current = app.package_info().version.to_string();
     tauri::async_runtime::spawn_blocking(move || {
         let Some(target) = update::current_target() else {
@@ -595,7 +684,10 @@ pub fn run() {
             if let Ok(dir) = app.path().app_local_data_dir() {
                 let _ = ffmpeg::MANAGED_DIR.set(dir.join("bin"));
                 update::cleanup();
-                if let (false, Ok(desktop)) = (cfg!(debug_assertions), app.path().desktop_dir()) {
+                let checking = std::env::var_os("BYTETRIM_SMOKE_UI").is_some();
+                if let (false, Ok(desktop)) =
+                    (cfg!(debug_assertions) || checking, app.path().desktop_dir())
+                {
                     std::thread::spawn(move || shortcut::create_once(&dir, &desktop));
                 }
             }
@@ -605,8 +697,17 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 // Cosmetic: never stop the app from starting over it.
                 let _ = fit_to_display(&window);
-                if files.is_empty() {
+                if std::env::var_os("BYTETRIM_SMOKE_UI").is_some() {
+                    std::thread::spawn(|| check_screen());
+                } else if files.is_empty() {
                     window.show()?;
+                    let handle = app.handle().clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(45));
+                        if !UI_READY.load(Ordering::SeqCst) {
+                            tauri::async_runtime::block_on(recover(handle));
+                        }
+                    });
                 }
             }
             if !files.is_empty() {
@@ -635,6 +736,10 @@ pub fn run() {
             notify,
             convert_capabilities,
             convert_file,
+            edit_video,
+            expand_files,
+            ui_ready,
+            ui_broken,
             take_quick_files,
             started_quietly,
             close_quick,

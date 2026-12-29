@@ -1032,3 +1032,101 @@ async fn converts_to_every_offered_format() {
         .unwrap();
     assert_eq!(other.extension().unwrap(), "mkv");
 }
+
+#[test]
+fn converter_folders_become_their_files() {
+    let dir = workdir("expand");
+    fs::write(dir.join("a.mp4"), b"x").unwrap();
+    fs::write(dir.join("b.pdf"), b"x").unwrap();
+    let odd = dir.join("c.xyz");
+    fs::write(&odd, b"x").unwrap();
+    let found = crate::probe::expand(&[dir.display().to_string()]);
+    assert_eq!(found, vec![dir.join("a.mp4")]);
+    // A file named directly is left to FFmpeg, whatever it is called.
+    assert_eq!(
+        crate::probe::expand(&[odd.display().to_string()]),
+        vec![odd]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quick_video_tools_work() {
+    use crate::edit::{process, EditOptions, Tool};
+    let Some(tools) = tools() else { return };
+    let dir = workdir("edit");
+    let source = dir.join("clip.mp4");
+    let made = std::process::Command::new(&tools.ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=25",
+        ])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=sample_rate=48000",
+            "-t",
+            "3",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let quiet = |_: f64, _: &str| {};
+    let options = |tool| EditOptions {
+        tool,
+        rotate: 0,
+        flip: false,
+        crop: [0.0; 4],
+        size: None,
+        clip_start: None,
+        clip_end: None,
+        strip_metadata: true,
+        output_dir: None,
+    };
+
+    let muted = process(&tools, &source, &options(Tool::Mute), &cancel, &quiet)
+        .await
+        .unwrap();
+    assert!(!crate::probe::probe(&tools, &muted).await.unwrap().has_audio);
+    let sound = process(&tools, &source, &options(Tool::Audio), &cancel, &quiet)
+        .await
+        .unwrap();
+    assert_eq!(sound.extension().unwrap(), "mp3");
+    assert!(fs::metadata(&sound).unwrap().len() > 0);
+
+    let mut gif = options(Tool::Gif);
+    gif.clip_start = Some(1.0);
+    gif.clip_end = Some(2.0);
+    let gif = process(&tools, &source, &gif, &cancel, &quiet)
+        .await
+        .unwrap();
+    assert!(fs::metadata(&gif).unwrap().len() > 0);
+
+    // Turned on its side, a quarter cut off the left, then capped at 144.
+    let mut turn = options(Tool::Transform);
+    turn.rotate = 90;
+    turn.crop = [25.0, 0.0, 0.0, 0.0];
+    turn.size = Some(144);
+    let turned = process(&tools, &source, &turn, &cancel, &quiet)
+        .await
+        .unwrap();
+    let video = crate::probe::probe(&tools, &turned)
+        .await
+        .unwrap()
+        .video
+        .unwrap();
+    assert_eq!(video.width, 144);
+    assert!((338..=342).contains(&video.height), "{}", video.height);
+
+    let nothing = process(&tools, &source, &options(Tool::Transform), &cancel, &quiet).await;
+    assert!(nothing.is_err());
+}

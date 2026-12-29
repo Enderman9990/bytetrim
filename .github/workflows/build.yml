@@ -84,6 +84,23 @@ jobs:
             "$app"
           fi
 
+      # Opens the built app twice; the second start reads what the first saved.
+      - name: Test the screen appears
+        shell: bash
+        timeout-minutes: 5
+        env:
+          BYTETRIM_SMOKE_UI: "1"
+        run: |
+          app="src-tauri/target/${{ matrix.target }}/release/bytetrim${{ matrix.exe }}"
+          for launch in first second; do
+            echo "$launch launch"
+            if [ "$RUNNER_OS" = Linux ]; then
+              xvfb-run -a dbus-run-session -- "$app"
+            else
+              "$app"
+            fi
+          done
+
       # The updater looks for these exact names (src-tauri/src/update.rs).
       - name: Collect downloads
         shell: bash

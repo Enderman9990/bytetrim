@@ -10,6 +10,7 @@ import {
   FolderOpen,
   MapPin,
   Scissors,
+  Wrench,
   X,
 } from "@phosphor-icons/react";
 import { invoke } from "@tauri-apps/api/core";
@@ -70,7 +71,7 @@ function ClipInput({ label, value, placeholder, onChange }: { label: string; val
   );
 }
 
-function Row({ item, index, locked, onRemove, onClip, onPreview, onTimeline }: { item: Item; index: number; locked: boolean; onRemove: () => void; onClip: (clip: Clip) => void; onPreview?: () => void; onTimeline: () => void }) {
+function Row({ item, index, locked, onRemove, onClip, onPreview, onTimeline, onTools }: { onTools: () => void; item: Item; index: number; locked: boolean; onRemove: () => void; onClip: (clip: Clip) => void; onPreview?: () => void; onTimeline: () => void }) {
   const [cutting, setCutting] = useState(item.clip !== undefined);
   const cuttable = item.info.kind === "video" || item.info.kind === "audio";
   const [leaving, setLeaving] = useState(false);
@@ -147,10 +148,15 @@ function Row({ item, index, locked, onRemove, onClip, onPreview, onTimeline }: {
         </span>
       </div>
 
-      <div className="flex w-36 shrink-0 justify-end">
+      <div className="flex w-44 shrink-0 justify-end">
         {onPreview && (info.kind === "video" || info.kind === "image") && !info.error && !locked && (
           <button className="icon-btn" title={info.kind === "video" ? "Preview 5 seconds" : "Compare before and after"} aria-label={info.kind === "video" ? "Preview 5 seconds" : "Compare before and after"} onClick={onPreview}>
             <Eye size={16} />
+          </button>
+        )}
+        {info.kind === "video" && !info.error && !locked && (
+          <button className="icon-btn" title="Video tools: sound, rotate, crop, resize" aria-label="Video tools" onClick={onTools}>
+            <Wrench size={15} />
           </button>
         )}
         {cuttable && !locked && (
@@ -204,11 +210,11 @@ function Row({ item, index, locked, onRemove, onClip, onPreview, onTimeline }: {
   );
 }
 
-export function Queue(props: { items: Item[]; locked: boolean; onRemove: (id: string) => void; onClip: (id: string, clip: Clip) => void; onPreview?: (id: string) => void; onTimeline: (id: string) => void }) {
+export function Queue(props: { items: Item[]; locked: boolean; onRemove: (id: string) => void; onClip: (id: string, clip: Clip) => void; onPreview?: (id: string) => void; onTimeline: (id: string) => void; onTools: (id: string) => void }) {
   return (
     <ul className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
       {props.items.map((item, index) => (
-        <Row key={item.id} item={item} index={index} locked={props.locked} onRemove={() => props.onRemove(item.id)} onClip={(clip) => props.onClip(item.id, clip)} onPreview={props.onPreview && (() => props.onPreview?.(item.id))} onTimeline={() => props.onTimeline(item.id)} />
+        <Row key={item.id} item={item} index={index} locked={props.locked} onRemove={() => props.onRemove(item.id)} onClip={(clip) => props.onClip(item.id, clip)} onPreview={props.onPreview && (() => props.onPreview?.(item.id))} onTimeline={() => props.onTimeline(item.id)} onTools={() => props.onTools(item.id)} />
       ))}
     </ul>
   );
