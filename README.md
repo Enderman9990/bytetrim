@@ -6,9 +6,9 @@ processed on your computer.
 
 ByteTrim is free and open source under the [MIT License](LICENSE).
 
-![ByteTrim Demo](assets/bytetrim-demo.gif)
+![ByteTrim Demo](assets/showcase.gif)
 
-[Watch or download the full 1080p 60 fps demo with sound](https://cdn.jsdelivr.net/gh/Enderman9990/bytetrim@main/assets/bytetrim-demo.mp4)
+[Watch or download the full 1080p 60 fps demo with sound](https://cdn.jsdelivr.net/gh/Enderman9990/bytetrim@main/assets/showcase.mp4)
 
 [Download](https://github.com/Enderman9990/bytetrim/releases/latest) ·
 [Features](#features) · [Install](#install) · [Documentation](#documentation) ·
