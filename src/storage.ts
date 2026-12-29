@@ -30,6 +30,8 @@ export function useStored<T>(key: string, fallback: T) {
       const raw = localStorage.getItem(key);
       if (raw === null) return fallback;
       const parsed = JSON.parse(raw);
+      // A saved list must stay a list: spreading it into an object breaks it.
+      if (Array.isArray(fallback)) return (Array.isArray(parsed) ? parsed : fallback) as T;
       // Settings added by a newer version keep their defaults.
       return fallback !== null && typeof fallback === "object" ? { ...fallback, ...parsed } : parsed;
     } catch {

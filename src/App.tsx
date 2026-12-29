@@ -1,10 +1,11 @@
+import { Convert, type ConvertItem } from "./components/Convert";
 import { ImagePreviewDialog } from "./components/ImagePreviewDialog";
 import { Presets, type Preset } from "./components/Presets";
 import { Timeline } from "./components/Timeline";
 import { PreviewDialog } from "./components/PreviewDialog";
 import { CloseDialog } from "./components/CloseDialog";
 import { UpdateDialog, type Update } from "./components/UpdateDialog";
-import { Copy, GearSix, FolderSimple, PencilSimple, Question, Scissors, ShareNetwork, FilePlus, FolderPlus, Moon, SlidersHorizontal, Sun, Trash, X } from "@phosphor-icons/react";
+import { ArrowsLeftRight, Copy, GearSix, FolderSimple, PencilSimple, Question, Scissors, ShareNetwork, FilePlus, FolderPlus, Moon, SlidersHorizontal, Sun, Trash, X } from "@phosphor-icons/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -73,6 +74,17 @@ export default function App() {
   const [silent, setSilent] = useStored("bytetrim.silent", false);
   const [timeline, setTimeline] = useState<Item | null>(null);
   const started = useRef(0);
+  const [tab, setTab] = useState<"trim" | "convert">("trim");
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const [converting, setConverting] = useState<ConvertItem[]>([]);
+  const addConversions = useCallback((paths: string[]) => {
+    setConverting((list) => [
+      ...list,
+      ...paths.filter((p) => !list.some((i) => i.path === p)).map<ConvertItem>((path) => ({ path, status: "ready", percent: 0 })),
+    ]);
+  }, []);
+  // Dropped or pasted files go to whichever tab is open.
   const [previewing, setPreviewing] = useState<{ item: Item; options: typeof options } | null>(null);
   const [closing, setClosing] = useState(false);
   const [updating, setUpdate] = useState<Update | null>(null);
@@ -135,7 +147,7 @@ export default function App() {
       e.preventDefault();
       try {
         const paths = await invoke<string[]>("paste_files");
-        if (paths.length) addPaths(paths);
+        if (paths.length) (tabRef.current === "convert" ? addConversions : addPaths)(paths);
         else setNotice("Nothing to paste.");
       } catch (error) {
         setNotice(String(error));
@@ -263,7 +275,7 @@ export default function App() {
       else if (payload.type === "leave") setDragging(false);
       else if (payload.type === "drop") {
         setDragging(false);
-        addPaths(payload.paths);
+        (tabRef.current === "convert" ? addConversions : addPaths)(payload.paths);
       }
     });
     return () => {
@@ -333,7 +345,7 @@ export default function App() {
   shortcuts.current = {
     add: pickFiles,
     trim: () => {
-      if (!running && items.length) trim();
+      if (tabRef.current === "trim" && !running && items.length) trim();
     },
   };
   useEffect(() => {
@@ -354,10 +366,22 @@ export default function App() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-card px-3">
-        <h1 className="group mr-auto flex items-center gap-2 font-display text-lg font-bold tracking-tight">
+        <h1 className="group mr-2 flex items-center gap-2 font-display text-lg font-bold tracking-tight">
           <Scissors size={18} weight="bold" className="transition-transform duration-300 group-hover:-rotate-45" />
           ByteTrim
         </h1>
+        <nav className="mr-auto flex items-center rounded-full border border-line p-0.5" aria-label="Mode">
+          {([["trim", "Trim", Scissors], ["convert", "Convert", ArrowsLeftRight]] as const).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              className={`flex h-6 items-center gap-1 rounded-full px-2.5 font-semibold transition-colors ${tab === id ? "bg-ink text-canvas" : "text-muted hover:text-ink"}`}
+              aria-pressed={tab === id}
+              onClick={() => setTab(id)}
+            >
+              <Icon size={13} weight={tab === id ? "bold" : "regular"} /> {label}
+            </button>
+          ))}
+        </nav>
         {share && (
           <button className="flex h-7 animate-pop items-center gap-1.5 rounded-full border border-ink px-2.5 font-semibold" onClick={() => setShareOpen(true)}>
             <ShareNetwork size={14} weight="bold" /> Sharing
@@ -473,6 +497,11 @@ export default function App() {
         </div>
       </Presence>
 
+      {/* Stays mounted so a running conversion survives a look at the other tab. */}
+      <div className={tab === "convert" ? "contents" : "hidden"}>
+        <Convert items={converting} setItems={setConverting} customPath={ffmpegPath} outputDir={options.outputDir} onFiles={addConversions} />
+      </div>
+      <div className={tab === "trim" ? "contents" : "hidden"}>
       <main className="flex min-h-0 flex-1 flex-col p-3">
         {items.length === 0 ? (
           <Dropzone dragging={dragging} notice={notice} onFiles={pickFiles} onFolder={pickFolder} />
@@ -643,6 +672,8 @@ export default function App() {
           </button>
         )}
       </footer>
+
+      </div>
 
       <Presence show={share !== null && shareOpen}>
         <ShareDialog links={share?.links ?? null} onStop={stopShare} onClose={() => setShareOpen(false)} />

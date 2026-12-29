@@ -1,5 +1,6 @@
 //! ByteTrim backend: Tauri commands over the compression modules.
 
+mod convert;
 mod extras;
 mod ffmpeg;
 mod install;
@@ -211,6 +212,54 @@ async fn image_preview(path: String, options: TrimOptions) -> Result<extras::Ima
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn convert_capabilities(
+    custom_path: Option<String>,
+) -> Result<convert::Capabilities, String> {
+    let tools = ffmpeg::resolve(custom_path.as_deref())?;
+    convert::capabilities(&tools).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Converted {
+    output_path: String,
+    size_label: String,
+}
+
+#[tauri::command]
+async fn convert_file(
+    app: AppHandle,
+    jobs: State<'_, Jobs>,
+    id: String,
+    path: String,
+    options: convert::ConvertOptions,
+    custom_path: Option<String>,
+) -> Result<Converted, String> {
+    let tools = ffmpeg::resolve(custom_path.as_deref())?;
+    let cancel = CancellationToken::new();
+    jobs.0.lock().unwrap().insert(id.clone(), cancel.clone());
+    let emit = |percent: f64, stage: &str| {
+        let _ = app.emit(
+            "convert-progress",
+            ProgressEvent {
+                id: &id,
+                percent,
+                stage,
+            },
+        );
+    };
+    let input = PathBuf::from(&path);
+    let result = convert::convert(&tools, &input, &options, &cancel, &emit).await;
+    jobs.0.lock().unwrap().remove(&id);
+    let output = result?;
+    let size = fs::metadata(&output).map_err(|e| e.to_string())?.len();
+    Ok(Converted {
+        output_path: output.display().to_string(),
+        size_label: probe::format_size(size),
+    })
 }
 
 #[tauri::command]
@@ -584,6 +633,8 @@ pub fn run() {
             thumbnails,
             image_preview,
             notify,
+            convert_capabilities,
+            convert_file,
             take_quick_files,
             started_quietly,
             close_quick,

@@ -1,6 +1,6 @@
 [package]
 name = "bytetrim"
-version = "1.0.3"
+version = "1.0.4"
 description = "Fast, lightweight desktop media compressor and privacy metadata wiper"
 authors = ["Enderman9990 <228617713+Enderman9990@users.noreply.github.com>"]
 license = "MIT"

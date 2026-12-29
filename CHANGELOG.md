@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4
+
+- Fixed: 1.0.3 opened to a blank window from the second launch on. A blank 1.0.3 cannot update itself, so download 1.0.4 and run it over the old one. Your settings are kept.
+- New Convert tab: change video, audio and pictures into other formats, including every format your FFmpeg can write.
+
 ## 1.0.3
 
 - Right-click "Compress with ByteTrim" in the file manager. A small popup shows progress and where the results went, or it can run silently with a notification. Turn it off in Settings.

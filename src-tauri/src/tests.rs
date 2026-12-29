@@ -955,3 +955,80 @@ async fn a_video_gets_thumbnails() {
         .unwrap();
     assert_eq!(frames.len(), 10);
 }
+
+#[test]
+fn ffmpeg_lists_are_read() {
+    let encoders = " V..... = Video\n V....D libx264  H.264\n A....D aac  AAC\n";
+    let (video, audio) = crate::convert::parse_encoders(encoders);
+    assert_eq!(
+        (video, audio),
+        (vec!["libx264".to_string()], vec!["aac".to_string()])
+    );
+    let muxers = "Formats:\n D.. = Demuxing\n ---\n  E  matroska        Matroska\n  E  hls             Apple HLS\n  Ed sdl,sdl2        SDL2 output\n";
+    assert_eq!(
+        crate::convert::parse_muxers(muxers),
+        vec![("matroska".into(), "Matroska".into())]
+    );
+}
+
+/// Every common target this FFmpeg offers, from one short clip.
+#[tokio::test(flavor = "multi_thread")]
+async fn converts_to_every_offered_format() {
+    let Some(tools) = tools() else { return };
+    let dir = workdir("convert");
+    let source = dir.join("source.mp4");
+    let made = std::process::Command::new(&tools.ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=321x240:rate=25",
+        ])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=sample_rate=48000",
+            "-t",
+            "2",
+            "-pix_fmt",
+            "yuv444p",
+        ])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(made.success());
+
+    let offered = crate::convert::capabilities(&tools).await.unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let quiet = |_: f64, _: &str| {};
+    let run = |target: &str| crate::convert::ConvertOptions {
+        target: target.to_string(),
+        video_codec: String::new(),
+        audio_codec: String::new(),
+        quality: "balanced".into(),
+        output_dir: None,
+    };
+    let mut failed = Vec::new();
+    let mut done = 0;
+    for target in offered.targets.iter().filter(|t| t.group != "Other") {
+        match crate::convert::convert(&tools, &source, &run(&target.id), &cancel, &quiet).await {
+            Ok(out) => {
+                assert!(fs::metadata(&out).unwrap().len() > 0, "{}", target.id);
+                done += 1;
+            }
+            Err(e) => failed.push(format!("{}: {e}", target.id)),
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+    assert!(done >= 20, "only {done} formats were offered");
+    // One from the long list, chosen by muxer name.
+    assert!(offered.targets.iter().any(|t| t.id == "f:matroska"));
+    let other = crate::convert::convert(&tools, &source, &run("f:matroska"), &cancel, &quiet)
+        .await
+        .unwrap();
+    assert_eq!(other.extension().unwrap(), "mkv");
+}
