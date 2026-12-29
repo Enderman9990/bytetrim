@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -10,7 +11,7 @@ use serde::Serialize;
 
 use crate::ffmpeg::{self, Tools};
 use crate::options::TrimOptions;
-use crate::{photo, preview, probe};
+use crate::{photo, probe};
 
 /// Files on the clipboard, or else a copied picture saved into `pictures` so its
 /// trimmed copy lands somewhere findable.
@@ -124,17 +125,28 @@ fn viewable(path: &Path) -> Result<String, String> {
 
 /// Compress a copy into the preview folder and return both pictures.
 pub fn image_preview(input: &Path, opts: &TrimOptions) -> Result<ImagePreview, String> {
-    let dir = preview::scratch()?;
+    // Its own folder: video previews clear theirs whenever one starts.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "bytetrim-image-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let result = compare(input, opts, &dir);
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
+fn compare(input: &Path, opts: &TrimOptions, dir: &Path) -> Result<ImagePreview, String> {
     let mut opts = opts.clone();
     opts.output_dir = Some(dir.display().to_string());
     let (output, note) = photo::process(input, &opts)?;
     let size = fs::metadata(&output).map_err(|e| e.to_string())?.len();
-    let result = ImagePreview {
+    Ok(ImagePreview {
         before: viewable(input)?,
         after: viewable(&output)?,
         size_label: probe::format_size(size),
         note,
-    };
-    let _ = fs::remove_file(output);
-    Ok(result)
+    })
 }
