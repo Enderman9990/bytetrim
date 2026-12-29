@@ -6,6 +6,10 @@ processed on your computer.
 
 ByteTrim is free and open source under the [MIT License](LICENSE).
 
+![ByteTrim Demo](assets/bytetrim-demo.gif)
+
+[Watch or download the full 1080p 60 fps demo with sound](https://cdn.jsdelivr.net/gh/robloxguyscripts-jpg/bytetrim@main/assets/bytetrim-demo.mp4)
+
 [Download](https://github.com/robloxguyscripts-jpg/bytetrim/releases/latest) ·
 [Features](#features) · [Install](#install) · [Documentation](#documentation) ·
 [Build from source](#build-from-source)
