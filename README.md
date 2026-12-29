@@ -86,6 +86,12 @@ and audio bitrates from the duration, encodes, then measures the file. If it is
 over the target it encodes again at a lower bitrate. A file that cannot fit is
 reported as an error and removed, never saved as a success.
 
+Results are never bigger than the original: a file that already fits, or would
+grow, keeps its original quality (metadata is still removed). This does not apply
+when you ask for a conversion, such as another format. With **Auto** resolution,
+very low targets shrink the picture and frame rate before giving up, and the
+error tells you the smallest size that would work.
+
 | Preset | Target |
 | --- | --- |
 | Discord | 9.5 MB |

@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::ffmpeg::{self, Tools};
 use crate::options::*;
-use crate::{install, pdf, photo, probe, settings, share, shortcut, strip, update, video};
+use crate::{install, job, pdf, photo, probe, settings, share, shortcut, strip, update, video};
 
 fn workdir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bytetrim-test-{}-{name}", std::process::id()));
@@ -689,4 +689,92 @@ fn settings_round_trip_and_reject_garbage() {
     settings::save(&file, r#"{"bytetrim.theme":"\"light\""}"#).unwrap();
     assert!(settings::save(&file, "not json").is_err());
     assert!(settings::load(&file).contains("light"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_never_grow_unless_a_conversion_was_asked_for() {
+    let dir = workdir("nogrow");
+    let cancel = CancellationToken::new();
+    // A heavily compressed JPEG gets bigger when re-encoded at quality 80.
+    let photo_path = dir.join("tiny.jpg");
+    let noisy = image::RgbImage::from_fn(200, 200, |x, y| {
+        image::Rgb([(x * 7 + y * 13) as u8, (x * y) as u8, (x ^ y) as u8])
+    });
+    fs::write(
+        &photo_path,
+        photo::encode(&noisy.into(), image::ImageFormat::Jpeg, 15).unwrap(),
+    )
+    .unwrap();
+    let none = String::new();
+    let kind = probe::Kind::Image;
+    let (out, note) = job::run(
+        Err(&none),
+        &photo_path,
+        kind,
+        &options(),
+        &cancel,
+        &|_, _| {},
+    )
+    .await
+    .unwrap();
+    let size = |p: &Path| fs::metadata(p).unwrap().len();
+    assert!(size(&out) <= size(&photo_path));
+    assert!(note.unwrap().starts_with("Already small"));
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+
+    let Some(tools) = tools() else { return };
+    for (name, extra) in [("clip.mp4", "-c:v"), ("clip.mov", "-c:v")] {
+        let input = dir.join(name);
+        let mut args = CLIP.to_vec();
+        args.extend([
+            extra, "libx264", "-preset", "veryslow", "-b:v", "150k", "-c:a", "aac",
+        ]);
+        make(&tools, &input, &args).await;
+        for mode in [Mode::Target, Mode::Crf] {
+            let opts = TrimOptions {
+                mode,
+                target_mb: 9.5,
+                container: Container::Mp4,
+                crf: 18,
+                ..options()
+            };
+            let kind = probe::Kind::Video;
+            let (out, _) = job::run(Ok(&tools), &input, kind, &opts, &cancel, &|_, _| {})
+                .await
+                .unwrap();
+            assert!(size(&out) <= size(&input) + 1024, "{name} {mode:?} grew");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn very_low_targets_scale_down_instead_of_refusing() {
+    let Some(tools) = tools() else { return };
+    let dir = workdir("lowtarget");
+    let input = dir.join("clip.mp4");
+    let mut args = CLIP.to_vec();
+    args.extend(["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]);
+    make(&tools, &input, &args).await;
+    for target_mb in [0.5, 0.15] {
+        let opts = TrimOptions {
+            target_mb,
+            resolution: Some(0),
+            ..options()
+        };
+        let (out, size) = run(&tools, &input, &opts).await;
+        assert!(size as f64 <= target_mb * 1e6, "{target_mb}: {size}");
+        let media = probe::probe(&tools, &out).await.unwrap();
+        assert!(media.video.unwrap().height < 720);
+    }
+
+    let impossible = TrimOptions {
+        target_mb: 0.005,
+        ..options()
+    };
+    let cancel = CancellationToken::new();
+    let kind = probe::Kind::Video;
+    let error = video::process(&tools, &input, kind, &impossible, &cancel, &|_, _| {})
+        .await
+        .unwrap_err();
+    assert!(error.contains("at least 0."), "{error}");
 }

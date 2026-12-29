@@ -16,11 +16,13 @@ use crate::probe::{self, Kind, Media};
 
 /// Share of the byte budget given to streams; the rest covers muxing overhead.
 const MUX_HEADROOM: f64 = 0.97;
-const MIN_VIDEO_KBPS: f64 = 30.0;
-const MIN_AUDIO_KBPS: u32 = 32;
-const MAX_ATTEMPTS: u32 = 5;
-const MP3_RATES: [u32; 14] = [
-    32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+const MIN_VIDEO_KBPS: f64 = 10.0;
+const MIN_AUDIO_KBPS: u32 = 16;
+const MAX_ATTEMPTS: u32 = 7;
+/// Short sides tried, largest first, when the resolution is automatic.
+const LADDER: [u32; 6] = [1080, 720, 480, 360, 240, 144];
+const MP3_RATES: [u32; 16] = [
+    16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
 ];
 
 pub type Progress<'a> = &'a (dyn Fn(f64, &str) + Send + Sync);
@@ -40,6 +42,15 @@ fn total_kbps(target: u64, duration: f64) -> f64 {
     target as f64 * 8.0 * MUX_HEADROOM / 1000.0 / duration
 }
 
+/// Say what would work, not just that this does not.
+fn too_small(duration: f64, floor_kbps: f64) -> String {
+    let mb = floor_kbps * duration / 8.0 / 1000.0 / MUX_HEADROOM;
+    format!(
+        "Too small for this length. Use at least {:.1} MB, or cut a shorter clip.",
+        (mb * 10.0).ceil() / 10.0
+    )
+}
+
 /// Split the byte budget into (video, audio) kbit/s. `audio` is the requested
 /// bitrate; it is lowered when it would eat more than a quarter of the budget.
 pub fn split_budget(target: u64, duration: f64, audio: Option<u32>) -> Result<(u32, u32), String> {
@@ -47,9 +58,15 @@ pub fn split_budget(target: u64, duration: f64, audio: Option<u32>) -> Result<(u
     let audio = audio.map_or(0, |wanted| {
         wanted.min(((total * 0.25) as u32).max(MIN_AUDIO_KBPS))
     });
+    // Before giving up, squeeze the sound to its floor.
+    let audio = if total - f64::from(audio) < MIN_VIDEO_KBPS {
+        audio.min(MIN_AUDIO_KBPS)
+    } else {
+        audio
+    };
     let video = total - f64::from(audio);
     if video < MIN_VIDEO_KBPS {
-        return Err("Target size is too small for a video this long".into());
+        return Err(too_small(duration, MIN_VIDEO_KBPS + f64::from(audio)));
     }
     Ok((video as u32, audio))
 }
@@ -75,10 +92,10 @@ pub fn auto_cap(width: u32, height: u32, fps: f64, kbps: u32) -> Option<u32> {
         let (w, h) = scaled_size(width, height, cap);
         f64::from(kbps) * 1000.0 / (f64::from(w) * f64::from(h) * fps) >= SHARP_BITS_PER_PIXEL
     };
-    [None, Some(1080), Some(720), Some(480)]
-        .into_iter()
+    std::iter::once(None)
+        .chain(LADDER.into_iter().map(Some))
         .find(|&cap| sharp(cap))
-        .unwrap_or(Some(360))
+        .unwrap_or(Some(LADDER[LADDER.len() - 1]))
 }
 
 /// The requested part of a file as (start, length) in seconds.
@@ -446,27 +463,35 @@ async fn video(
     let two_pass = cap.is_some() && opts.two_pass && codec.supports_two_pass();
 
     let auto = opts.resolution == Some(0);
-    let resolution = match cap {
+    // Very thin budgets also drop frames when the frame rate is left to us.
+    let fps_cap = opts.fps.or(match video_kbps {
+        _ if !auto || cap.is_none() => None,
+        0..60 => Some(15),
+        60..150 => Some(24),
+        _ => None,
+    });
+    let mut resolution = match cap {
         _ if !auto => opts.resolution,
         Some(_) => {
-            let fps = opts
-                .fps
-                .map_or(stream.fps, |f| stream.fps.min(f64::from(f)));
+            let fps = fps_cap.map_or(stream.fps, |f| stream.fps.min(f64::from(f)));
             auto_cap(stream.width, stream.height, fps, video_kbps)
         }
         None => None,
     };
-    let (width, height) = scaled_size(stream.width, stream.height, resolution);
-    let mut filters = Vec::new();
-    if let Some(fps) = opts.fps.filter(|&f| stream.fps > f64::from(f) + 0.5) {
-        filters.push(format!("fps={fps}"));
-    }
-    filters.push(format!("scale={width}:{height}"));
-    filters.push(if codec == Codec::Vaapi {
-        "format=nv12,hwupload".into()
-    } else {
-        "format=yuv420p".into()
-    });
+    let filters = |resolution: Option<u32>| {
+        let (width, height) = scaled_size(stream.width, stream.height, resolution);
+        let mut filters = Vec::new();
+        if let Some(fps) = fps_cap.filter(|&f| stream.fps > f64::from(f) + 0.5) {
+            filters.push(format!("fps={fps}"));
+        }
+        filters.push(format!("scale={width}:{height}"));
+        filters.push(if codec == Codec::Vaapi {
+            "format=nv12,hwupload".into()
+        } else {
+            "format=yuv420p".into()
+        });
+        filters.join(",")
+    };
 
     let input_arg = path_arg(input)?;
     let mut head = Vec::new();
@@ -498,7 +523,7 @@ async fn video(
                 } else {
                     a.push("-an".into());
                 }
-                a.extend(args!["-vf", filters.join(","), "-c:v", codec.name()]);
+                a.extend(args!["-vf", filters(resolution), "-c:v", codec.name()]);
                 a.extend(codec.preset(opts.speed));
                 match cap {
                     Some(_) => a.extend(codec.bitrate(video_kbps, two_pass)),
@@ -547,11 +572,21 @@ async fn video(
             let size = fs::metadata(&output).map_err(|e| e.to_string())?.len();
             match cap {
                 Some(cap) if size > cap => {
-                    if attempt == MAX_ATTEMPTS || video_kbps <= MIN_VIDEO_KBPS as u32 {
+                    let at_floor = video_kbps <= MIN_VIDEO_KBPS as u32;
+                    // An encoder that overshoots at its lowest rate needs a
+                    // smaller picture, which only automatic resolution allows.
+                    let short = scaled_size(stream.width, stream.height, resolution);
+                    let smaller = LADDER
+                        .into_iter()
+                        .find(|&step| auto && step < short.0.min(short.1));
+                    if attempt == MAX_ATTEMPTS || (at_floor && smaller.is_none()) {
                         return Err(format!(
-                            "Could not get under {} MB. Lower the resolution or raise the target.",
+                            "Could not get under {} MB. Raise the target or cut a shorter clip.",
                             opts.target_mb
                         ));
+                    }
+                    if at_floor || attempt >= 2 {
+                        resolution = smaller.or(resolution);
                     }
                     let factor = cap as f64 / size as f64 * 0.95;
                     video_kbps =
@@ -569,16 +604,16 @@ async fn video(
         return Err(e);
     }
     let source_ext = input.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let note =
-        if auto && resolution.is_some() && height.min(width) < stream.width.min(stream.height) {
-            Some(format!("Scaled to {}p to stay sharp", width.min(height)))
-        } else if opts.two_pass && cap.is_some() && !two_pass {
-            Some(format!("{} ran single-pass", codec.name()))
-        } else if opts.container == Container::Keep && !source_ext.eq_ignore_ascii_case(&ext) {
-            Some(format!("Saved as .{ext}"))
-        } else {
-            None
-        };
+    let (width, height) = scaled_size(stream.width, stream.height, resolution);
+    let note = if auto && height.min(width) < stream.width.min(stream.height) {
+        Some(format!("Scaled to {}p to stay sharp", width.min(height)))
+    } else if opts.two_pass && cap.is_some() && !two_pass {
+        Some(format!("{} ran single-pass", codec.name()))
+    } else if opts.container == Container::Keep && !source_ext.eq_ignore_ascii_case(&ext) {
+        Some(format!("Saved as .{ext}"))
+    } else {
+        None
+    };
     Ok((output, note))
 }
 
@@ -640,7 +675,7 @@ async fn audio(
                 kbps = MP3_RATES.into_iter().rfind(|&r| r <= kbps).unwrap_or(0);
             }
             if kbps < MIN_AUDIO_KBPS {
-                return Err("Target size is too small for audio this long".to_string());
+                return Err(too_small(duration, f64::from(MIN_AUDIO_KBPS)));
             }
             let mut a = args!["-y"];
             a.extend(seek_args(range));

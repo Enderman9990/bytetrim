@@ -2,6 +2,7 @@
 
 mod ffmpeg;
 mod install;
+mod job;
 mod options;
 mod pdf;
 mod photo;
@@ -25,8 +26,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow};
 use tokio_util::sync::CancellationToken;
 
-use options::{Mode, TrimOptions};
-use probe::Kind;
+use options::TrimOptions;
 
 #[derive(Default)]
 struct Jobs(Mutex<HashMap<String, CancellationToken>>);
@@ -98,23 +98,8 @@ async fn trim_file(
     };
     emit(0.0, "Starting");
 
-    let result = match kind {
-        Kind::Image | Kind::Pdf => {
-            let input = input.clone();
-            tauri::async_runtime::spawn_blocking(move || match kind {
-                Kind::Pdf => pdf::process(&input, &options),
-                _ if options.mode == Mode::Strip => strip::image(&input, &options),
-                _ => photo::process(&input, &options),
-            })
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|r| r)
-        }
-        _ => match ffmpeg::resolve(custom_path.as_deref()) {
-            Ok(tools) => video::process(&tools, &input, kind, &options, &cancel, &emit).await,
-            Err(e) => Err(e),
-        },
-    };
+    let tools = ffmpeg::resolve(custom_path.as_deref());
+    let result = job::run(tools.as_ref(), &input, kind, &options, &cancel, &emit).await;
     jobs.0.lock().unwrap().remove(&id);
 
     let (output, note) = result?;
