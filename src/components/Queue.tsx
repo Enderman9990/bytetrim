@@ -34,8 +34,10 @@ function useCountUp(target: number | undefined) {
     if (target === undefined) return setValue(0);
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return setValue(target);
     let frame = 0;
-    const start = performance.now();
+    // Timed from the first frame: a frame's timestamp can precede performance.now().
+    let start: number | undefined;
     const step = (now: number) => {
+      start ??= now;
       const t = Math.min((now - start) / 500, 1);
       setValue(target * (1 - (1 - t) ** 3));
       if (t < 1) frame = requestAnimationFrame(step);
@@ -180,7 +182,7 @@ function Row({ item, index, locked, onRemove, onClip }: { item: Item; index: num
 
 export function Queue(props: { items: Item[]; locked: boolean; onRemove: (id: string) => void; onClip: (id: string, clip: Clip) => void }) {
   return (
-    <ul className="min-h-0 overflow-y-auto">
+    <ul className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
       {props.items.map((item, index) => (
         <Row key={item.id} item={item} index={index} locked={props.locked} onRemove={() => props.onRemove(item.id)} onClip={(clip) => props.onClip(item.id, clip)} />
       ))}

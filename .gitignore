@@ -12,3 +12,4 @@ src-tauri/gen/
 *.so
 ffmpeg
 ffprobe
+remotion/
