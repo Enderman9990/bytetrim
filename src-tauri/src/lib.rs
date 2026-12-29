@@ -6,6 +6,7 @@ mod job;
 mod options;
 mod pdf;
 mod photo;
+mod preview;
 mod probe;
 mod settings;
 mod share;
@@ -113,6 +114,55 @@ async fn trim_file(
         savings_percent: (1.0 - output_size as f64 / input_size.max(1) as f64) * 100.0,
         note,
     })
+}
+
+#[tauri::command]
+async fn preview_file(
+    app: AppHandle,
+    jobs: State<'_, Jobs>,
+    id: String,
+    path: String,
+    options: TrimOptions,
+    custom_path: Option<String>,
+    start: Option<f64>,
+) -> Result<preview::Preview, String> {
+    let tools = ffmpeg::resolve(custom_path.as_deref())?;
+    let cancel = CancellationToken::new();
+    jobs.0.lock().unwrap().insert(id.clone(), cancel.clone());
+    let emit = |percent: f64, stage: &str| {
+        let _ = app.emit(
+            "preview-progress",
+            ProgressEvent {
+                id: &id,
+                percent,
+                stage,
+            },
+        );
+    };
+    let input = PathBuf::from(&path);
+    let result = preview::make(&tools, &input, &options, start, &cancel, &emit).await;
+    jobs.0.lock().unwrap().remove(&id);
+    result
+}
+
+/// The bytes of one side of a preview, for the player.
+#[tauri::command]
+async fn preview_video(preview: u64, which: String) -> Result<tauri::ipc::Response, String> {
+    let file = preview::file(preview, &which)?;
+    let bytes = fs::read(file).map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// For systems whose web view cannot play the preview.
+#[tauri::command]
+fn open_preview(preview: u64, which: String) -> Result<(), String> {
+    let file = preview::file(preview, &which)?;
+    tauri_plugin_opener::open_path(file, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn close_preview() {
+    preview::clear();
 }
 
 #[derive(Clone, Serialize)]
@@ -342,6 +392,10 @@ pub fn run() {
             inspect_files,
             trim_file,
             cancel_job,
+            preview_file,
+            preview_video,
+            open_preview,
+            close_preview,
             install_tools,
             start_share,
             stop_share,
@@ -362,6 +416,7 @@ pub fn run() {
             }
             // Never leave a tunnel running after the app is gone.
             if let tauri::RunEvent::Exit = event {
+                preview::clear();
                 if let Ok(mut share) = app.state::<Sharing>().0.try_lock() {
                     *share = None;
                 }

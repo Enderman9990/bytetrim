@@ -374,7 +374,7 @@ pub async fn process(
         return strip(tools, input, kind, &media, range, opts, cancel, progress).await;
     }
     match kind {
-        Kind::Video => video(tools, input, &media, range, opts, cancel, progress).await,
+        Kind::Video => video(tools, input, &media, range, None, opts, cancel, progress).await,
         _ => audio(tools, input, &media, range, opts, cancel, progress).await,
     }
 }
@@ -426,11 +426,58 @@ async fn strip(
     Ok((output, None))
 }
 
+/// Seconds of video a preview encodes.
+pub const SAMPLE_SECONDS: f64 = 5.0;
+
+pub struct Sample {
+    pub path: PathBuf,
+    /// Where the sample begins in the source file, and how long it is.
+    pub start: f64,
+    pub length: f64,
+    /// Seconds the full encode would cover.
+    pub total: f64,
+    pub note: Option<String>,
+}
+
+/// Encode a few seconds into `opts.output_dir` with the bitrate, size and codec
+/// the whole file would get. `at` is where to start, else the middle.
+pub async fn sample(
+    tools: &Tools,
+    input: &Path,
+    opts: &TrimOptions,
+    at: Option<f64>,
+    cancel: &CancellationToken,
+    progress: Progress<'_>,
+) -> Result<Sample, String> {
+    let mut media = probe::probe(tools, input).await?;
+    let range = clip(opts, media.duration)?;
+    if let Some((_, length)) = range {
+        media.duration = Some(length);
+    }
+    let total = media
+        .duration
+        .ok_or("Cannot read the duration, so there is no preview")?;
+    let length = total.min(SAMPLE_SECONDS);
+    let last = total - length;
+    let start = range.map_or(0.0, |r| r.0) + at.map_or(last / 2.0, |a| a.clamp(0.0, last));
+    let window = Some((start, length));
+    let (path, note) = video(tools, input, &media, range, window, opts, cancel, progress).await?;
+    Ok(Sample {
+        path,
+        start,
+        length,
+        total,
+        note,
+    })
+}
+
 async fn video(
     tools: &Tools,
     input: &Path,
     media: &Media,
     range: Option<(f64, f64)>,
+    // Encode only this part, budgeted as a piece of the whole.
+    window: Option<(f64, f64)>,
     opts: &TrimOptions,
     cancel: &CancellationToken,
     progress: Progress<'_>,
@@ -499,8 +546,9 @@ async fn video(
         head.extend(args!["-vaapi_device", "/dev/dri/renderD128"]);
     }
     head.push("-y".into());
-    head.extend(seek_args(range));
+    head.extend(seek_args(window.or(range)));
     head.extend(args!["-i", input_arg, "-map", "0:v:0"]);
+    let encoded = window.map_or(duration, |w| w.1);
 
     let output = reserve_output(input, opts.output_dir.as_deref(), &ext)?;
     let result = async {
@@ -561,8 +609,8 @@ async fn video(
                     _ => "Tightening size",
                 };
                 ffmpeg::run(&tools.ffmpeg, &a, Some(&temp.0), cancel, |t| {
-                    if duration > 0.0 {
-                        let done = (t / duration).min(1.0) + f64::from(pass - 1);
+                    if encoded > 0.0 {
+                        let done = (t / encoded).min(1.0) + f64::from(pass - 1);
                         progress((done / f64::from(passes) * 100.0).min(99.0), stage);
                     }
                 })
@@ -571,7 +619,7 @@ async fn video(
 
             let size = fs::metadata(&output).map_err(|e| e.to_string())?.len();
             match cap {
-                Some(cap) if size > cap => {
+                Some(cap) if window.is_none() && size > cap => {
                     let at_floor = video_kbps <= MIN_VIDEO_KBPS as u32;
                     // An encoder that overshoots at its lowest rate needs a
                     // smaller picture, which only automatic resolution allows.

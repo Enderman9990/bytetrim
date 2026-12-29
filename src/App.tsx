@@ -1,3 +1,4 @@
+import { PreviewDialog } from "./components/PreviewDialog";
 import { CloseDialog } from "./components/CloseDialog";
 import { UpdateDialog, type Update } from "./components/UpdateDialog";
 import { FolderSimple, PencilSimple, Question, Scissors, ShareNetwork, FilePlus, FolderPlus, Moon, SlidersHorizontal, Sun, Trash, X } from "@phosphor-icons/react";
@@ -56,6 +57,7 @@ export default function App() {
   const [share, setShare] = useState<{ links: ShareLinks | null } | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [seenTutorial, setSeenTutorial] = useStored("bytetrim.seenTutorial", false);
+  const [previewing, setPreviewing] = useState<{ item: Item; options: typeof options } | null>(null);
   const [closing, setClosing] = useState(false);
   const [updating, setUpdate] = useState<Update | null>(null);
   const cancelled = useRef(false);
@@ -379,6 +381,15 @@ export default function App() {
         />
       )}
 
+      {previewing && (
+        <PreviewDialog
+          item={previewing.item}
+          options={previewing.options}
+          customPath={ffmpegPath}
+          onClose={() => setPreviewing(null)}
+        />
+      )}
+
       {closing && (
         <CloseDialog
           sharing={share !== null}
@@ -445,6 +456,15 @@ export default function App() {
             <Queue
               items={items}
               locked={running}
+              // Strip only never re-encodes, so there is nothing to compare.
+              onPreview={
+                options.mode === "strip"
+                  ? undefined
+                  : (id) => {
+                      const item = items.find((i) => i.id === id);
+                      if (item) setPreviewing({ item, options });
+                    }
+              }
               onRemove={(id) => setItems((l) => l.filter((i) => i.id !== id))}
               // A new cut makes the previous result stale.
               onClip={(id, clip) => update(id, { clip, status: "ready", result: undefined, error: undefined })}

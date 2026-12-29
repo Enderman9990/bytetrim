@@ -96,6 +96,14 @@ async fn untouched(
     Ok(output)
 }
 
+/// Whether a file is left as it is because it already meets the target.
+pub fn already_fits(kind: Kind, opts: &TrimOptions, size: u64) -> bool {
+    opts.mode == Mode::Target
+        && !wants_change(kind, opts)
+        && matches!(kind, Kind::Video | Kind::Audio)
+        && video::target_bytes(opts.target_mb).is_ok_and(|cap| size <= cap)
+}
+
 pub async fn run(
     tools: Result<&Tools, &String>,
     input: &Path,
@@ -108,11 +116,7 @@ pub async fn run(
     let may_keep = opts.mode != Mode::Strip && !wants_change(kind, opts);
 
     // A video or song that already fits needs no lossy pass at all.
-    let fits = may_keep
-        && opts.mode == Mode::Target
-        && matches!(kind, Kind::Video | Kind::Audio)
-        && video::target_bytes(opts.target_mb).is_ok_and(|cap| size <= cap);
-    if fits {
+    if already_fits(kind, opts, size) {
         let output = untouched(tools, input, kind, opts, cancel, progress).await?;
         return Ok((output, Some(KEPT.into())));
     }

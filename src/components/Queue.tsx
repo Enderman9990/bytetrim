@@ -1,5 +1,6 @@
 import {
   CheckCircle,
+  Eye,
   FileAudio,
   FileImage,
   FilePdf,
@@ -66,7 +67,7 @@ function ClipInput({ label, value, placeholder, onChange }: { label: string; val
   );
 }
 
-function Row({ item, index, locked, onRemove, onClip }: { item: Item; index: number; locked: boolean; onRemove: () => void; onClip: (clip: Clip) => void }) {
+function Row({ item, index, locked, onRemove, onClip, onPreview }: { item: Item; index: number; locked: boolean; onRemove: () => void; onClip: (clip: Clip) => void; onPreview?: () => void }) {
   const [cutting, setCutting] = useState(item.clip !== undefined);
   const cuttable = item.info.kind === "video" || item.info.kind === "audio";
   const [leaving, setLeaving] = useState(false);
@@ -138,7 +139,12 @@ function Row({ item, index, locked, onRemove, onClip }: { item: Item; index: num
         </span>
       </div>
 
-      <div className="flex w-21 shrink-0 justify-end">
+      <div className="flex w-28 shrink-0 justify-end">
+        {onPreview && info.kind === "video" && !info.error && !locked && (
+          <button className="icon-btn" title="Preview 5 seconds" aria-label="Preview 5 seconds" onClick={onPreview}>
+            <Eye size={16} />
+          </button>
+        )}
         {cuttable && !locked && (
           <button
             className={`icon-btn ${cutting ? "bg-line text-ink" : ""}`}
@@ -180,11 +186,11 @@ function Row({ item, index, locked, onRemove, onClip }: { item: Item; index: num
   );
 }
 
-export function Queue(props: { items: Item[]; locked: boolean; onRemove: (id: string) => void; onClip: (id: string, clip: Clip) => void }) {
+export function Queue(props: { items: Item[]; locked: boolean; onRemove: (id: string) => void; onClip: (id: string, clip: Clip) => void; onPreview?: (id: string) => void }) {
   return (
     <ul className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
       {props.items.map((item, index) => (
-        <Row key={item.id} item={item} index={index} locked={props.locked} onRemove={() => props.onRemove(item.id)} onClip={(clip) => props.onClip(item.id, clip)} />
+        <Row key={item.id} item={item} index={index} locked={props.locked} onRemove={() => props.onRemove(item.id)} onClip={(clip) => props.onClip(item.id, clip)} onPreview={props.onPreview && (() => props.onPreview?.(item.id))} />
       ))}
     </ul>
   );

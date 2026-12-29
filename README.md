@@ -31,6 +31,7 @@ ByteTrim is free and open source under the [MIT License](LICENSE).
   *Strip only* does it without recompressing.
 - **PDF** compression: image DPI, quality and grayscale.
 - **Share links**: send results through a temporary Cloudflare tunnel, active only while ByteTrim is running.
+- **5-second preview**: see how a video will look, and roughly how big it will be, before encoding all of it.
 - **Close to tray**: keep it running in the background so it reopens instantly.
 - **Auto-update** from GitHub Releases, verified by SHA-256.
 

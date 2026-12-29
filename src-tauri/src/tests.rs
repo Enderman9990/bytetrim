@@ -11,7 +11,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::ffmpeg::{self, Tools};
 use crate::options::*;
-use crate::{install, job, pdf, photo, probe, settings, share, shortcut, strip, update, video};
+use crate::{
+    install, job, pdf, photo, preview, probe, settings, share, shortcut, strip, update, video,
+};
 
 fn workdir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bytetrim-test-{}-{name}", std::process::id()));
@@ -846,4 +848,44 @@ fn update_folder_is_new_and_private() {
     }
     std::fs::remove_dir(first).unwrap();
     std::fs::remove_dir(second).unwrap();
+}
+
+/// One test, because previews share a folder and each clears the last.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_video_format_can_be_previewed() {
+    let Some(tools) = tools() else { return };
+    let dir = workdir("preview");
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let quiet = |_: f64, _: &str| {};
+    for ext in [
+        "mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "flv", "wmv",
+    ] {
+        let input = dir.join(format!("source.{ext}"));
+        let made = std::process::Command::new(&tools.ffmpeg)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=640x360:rate=30")
+            .args(["-f", "lavfi", "-i", "sine", "-t", "12"])
+            .arg(&input)
+            .status()
+            .unwrap();
+        assert!(made.success(), "could not make a {ext} source");
+
+        let mut o = options();
+        o.target_mb = 0.6;
+        o.container = Container::Keep;
+        let shown = preview::make(&tools, &input, &o, None, &cancel, &quiet)
+            .await
+            .unwrap_or_else(|e| panic!("{ext}: {e}"));
+        assert!((shown.length - 5.0).abs() < 0.1, "{ext}: {}", shown.length);
+        for which in ["before", "after"] {
+            let file = preview::file(shown.id, which).unwrap();
+            let media = probe::probe(&tools, &file).await.unwrap();
+            let seconds = media.duration.unwrap();
+            assert!((4.0..6.5).contains(&seconds), "{ext} {which}: {seconds}s");
+        }
+    }
+    // Nothing is written next to the source.
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 9);
+    assert!(preview::file(1, "../x").is_err());
+    preview::clear();
 }
