@@ -1,0 +1,10 @@
+PackageIdentifier: Enderman9990.ByteTrim
+PackageVersion: 1.0.2
+PackageLocale: en-US
+Publisher: Enderman9990
+PackageName: ByteTrim
+License: MIT
+ShortDescription: Media compressor and privacy metadata wiper
+PackageUrl: https://github.com/Enderman9990/bytetrim
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

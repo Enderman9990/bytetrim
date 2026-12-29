@@ -22,6 +22,13 @@ pub enum Kind {
     Pdf,
 }
 
+/// Every extension `kind_of` accepts, for the right-click menu.
+pub const EXTENSIONS: [&str; 26] = [
+    "mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "flv", "wmv", "mp3", "wav", "flac", "m4a",
+    "aac", "ogg", "opus", "png", "jpg", "jpeg", "webp", "heic", "heif", "tiff", "tif", "bmp",
+    "pdf",
+];
+
 pub fn kind_of(path: &Path) -> Option<Kind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {

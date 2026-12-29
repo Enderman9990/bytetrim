@@ -1,7 +1,10 @@
+import { ImagePreviewDialog } from "./components/ImagePreviewDialog";
+import { Presets, type Preset } from "./components/Presets";
+import { Timeline } from "./components/Timeline";
 import { PreviewDialog } from "./components/PreviewDialog";
 import { CloseDialog } from "./components/CloseDialog";
 import { UpdateDialog, type Update } from "./components/UpdateDialog";
-import { FolderSimple, PencilSimple, Question, Scissors, ShareNetwork, FilePlus, FolderPlus, Moon, SlidersHorizontal, Sun, Trash, X } from "@phosphor-icons/react";
+import { Copy, GearSix, FolderSimple, PencilSimple, Question, Scissors, ShareNetwork, FilePlus, FolderPlus, Moon, SlidersHorizontal, Sun, Trash, X } from "@phosphor-icons/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -34,6 +37,14 @@ import {
 const formatSize = (bytes: number) =>
   bytes < 1e6 ? `${(bytes / 1e3).toFixed(1)} KB` : bytes < 1e9 ? `${(bytes / 1e6).toFixed(2)} MB` : `${(bytes / 1e9).toFixed(2)} GB`;
 
+/** Estimated from how long this file has taken so far. */
+function withTimeLeft(stage: string, percent: number, since: number): string {
+  const elapsed = (Date.now() - since) / 1000;
+  if (percent < 5 || elapsed < 2) return stage;
+  const left = Math.ceil((elapsed * (100 - percent)) / percent);
+  return `${stage} · ${left < 60 ? `${left}s` : `${Math.floor(left / 60)}m ${left % 60}s`} left`;
+}
+
 const systemTheme = () => (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 
 export default function App() {
@@ -57,6 +68,11 @@ export default function App() {
   const [share, setShare] = useState<{ links: ShareLinks | null } | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [seenTutorial, setSeenTutorial] = useStored("bytetrim.seenTutorial", false);
+  const [presets, setPresets] = useStored<Preset[]>("bytetrim.presets", []);
+  const [contextMenu, setContextMenu] = useStored("bytetrim.contextMenu", true);
+  const [silent, setSilent] = useStored("bytetrim.silent", false);
+  const [timeline, setTimeline] = useState<Item | null>(null);
+  const started = useRef(0);
   const [previewing, setPreviewing] = useState<{ item: Item; options: typeof options } | null>(null);
   const [closing, setClosing] = useState(false);
   const [updating, setUpdate] = useState<Update | null>(null);
@@ -86,6 +102,10 @@ export default function App() {
     setItems((list) => list.map((i) => (i.id === id ? { ...i, ...p } : i)));
 
   useEffect(() => {
+    invoke("set_context_menu", { enabled: contextMenu }).catch((e) => setNotice(String(e)));
+  }, [contextMenu]);
+
+  useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
   }, [theme]);
 
@@ -106,6 +126,24 @@ export default function App() {
       setNotice(String(e));
     }
   }, []);
+
+  // Ctrl/Cmd+V adds copied files, or a copied picture.
+  useEffect(() => {
+    const onPaste = async (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "v") return;
+      if (e.target instanceof HTMLInputElement) return;
+      e.preventDefault();
+      try {
+        const paths = await invoke<string[]>("paste_files");
+        if (paths.length) addPaths(paths);
+        else setNotice("Nothing to paste.");
+      } catch (error) {
+        setNotice(String(error));
+      }
+    };
+    window.addEventListener("keydown", onPaste);
+    return () => window.removeEventListener("keydown", onPaste);
+  }, [addPaths]);
 
   useEffect(() => {
     let alive = true;
@@ -160,6 +198,8 @@ export default function App() {
     // Tools first, then updates, so the two never share the progress bar.
     listening.then(installTools).then(async () => {
       try {
+        // Started just for a right-click job: do not restart underneath it.
+        if (await invoke("started_quietly")) return setTool(null);
         if (await invoke("update_app")) setUpdate((u) => u && { ...u, phase: "ready" });
       } catch (e) {
         // Being offline is normal; only a download that started is worth reporting.
@@ -213,7 +253,7 @@ export default function App() {
       setItems((list) =>
         list.map((i) =>
           i.id === payload.id && i.status === "working"
-            ? { ...i, percent: payload.percent, stage: payload.stage }
+            ? { ...i, percent: payload.percent, stage: withTimeLeft(payload.stage, payload.percent, started.current) }
             : i,
         ),
       );
@@ -254,6 +294,7 @@ export default function App() {
     for (const item of queue) {
       if (cancelled.current) break;
       current.current = item.id;
+      started.current = Date.now();
       update(item.id, { status: "working", percent: 0, stage: "Starting", error: undefined, result: undefined });
       try {
         const result = await invoke<TrimResult>("trim_file", {
@@ -274,6 +315,10 @@ export default function App() {
     }
     current.current = null;
     setRunning(false);
+    // Tell someone who has looked away, or sent the app to the tray.
+    if (!cancelled.current && (document.hidden || !document.hasFocus())) {
+      invoke("notify", { title: "ByteTrim is done", body: `${queue.length} ${queue.length === 1 ? "file" : "files"} processed` });
+    }
   };
 
   const cancel = () => {
@@ -340,6 +385,9 @@ export default function App() {
           />
           {status === null ? "FFmpeg…" : status.found ? "FFmpeg ready" : "FFmpeg missing"}
         </button>
+        <button className="icon-btn" aria-label="Settings and right-click menu" title="Settings" onClick={() => setSettings(true)}>
+          <GearSix size={16} />
+        </button>
         <button className="icon-btn" aria-label="How it works" title="How it works" onClick={() => setSeenTutorial(false)}>
           <Question size={16} />
         </button>
@@ -381,7 +429,20 @@ export default function App() {
         />
       )}
 
-      {previewing && (
+      {timeline && (
+        <Timeline
+          item={timeline}
+          customPath={ffmpegPath}
+          onApply={(clip) => update(timeline.id, { clip, status: "ready", result: undefined, error: undefined })}
+          onClose={() => setTimeline(null)}
+        />
+      )}
+
+      {previewing?.item.info.kind === "image" && (
+        <ImagePreviewDialog item={previewing.item} options={previewing.options} onClose={() => setPreviewing(null)} />
+      )}
+
+      {previewing?.item.info.kind === "video" && (
         <PreviewDialog
           item={previewing.item}
           options={previewing.options}
@@ -441,6 +502,16 @@ export default function App() {
                   <span className="rounded-full bg-line px-1.5 font-mono text-[11px] tabular-nums">{finished}</span>
                 </button>
               )}
+              {finished > 0 && !running && (
+                <button
+                  className="icon-btn"
+                  title="Copy all results"
+                  aria-label="Copy all results"
+                  onClick={() => invoke("copy_files", { paths: items.flatMap((i) => (i.result ? [i.result.outputPath] : [])) }).catch((e) => setNotice(String(e)))}
+                >
+                  <Copy size={15} />
+                </button>
+              )}
               <button className="icon-btn" title="Add files (Ctrl+O)" aria-label="Add files" onClick={pickFiles}>
                 <FilePlus size={15} />
               </button>
@@ -465,6 +536,7 @@ export default function App() {
                       if (item) setPreviewing({ item, options });
                     }
               }
+              onTimeline={(id) => setTimeline(items.find((i) => i.id === id) ?? null)}
               onRemove={(id) => setItems((l) => l.filter((i) => i.id !== id))}
               // A new cut makes the previous result stale.
               onClip={(id, clip) => update(id, { clip, status: "ready", result: undefined, error: undefined })}
@@ -482,6 +554,15 @@ export default function App() {
         inert={!advanced}
       >
         <div className="min-h-0 overflow-hidden">
+          <Presets
+            presets={presets}
+            options={options}
+            onChange={setPresets}
+            onApply={(p) => {
+              setCustomMb(PRESETS.some((x) => x.mb === p.settings.targetMb) ? "" : String(p.settings.targetMb));
+              patch({ ...p.settings, custom: true });
+            }}
+          />
           <Advanced options={options} kinds={new Set(items.map((i) => i.info.kind))} onChange={customise} />
         </div>
       </div>
@@ -571,7 +652,16 @@ export default function App() {
       </Presence>
 
       <Presence show={settings}>
-        <Settings status={status} customPath={ffmpegPath} onPath={setFfmpegPath} onClose={() => setSettings(false)} />
+        <Settings
+          status={status}
+          customPath={ffmpegPath}
+          onPath={setFfmpegPath}
+          onClose={() => setSettings(false)}
+          contextMenu={contextMenu}
+          onContextMenu={setContextMenu}
+          silent={silent}
+          onSilent={setSilent}
+        />
       </Presence>
     </div>
   );

@@ -69,6 +69,9 @@ pub fn self_test(app: &AppHandle) -> Result<(), String> {
     let settle = || std::thread::sleep(Duration::from_secs(1));
     let visible = || window.is_visible().map_err(|e| e.to_string());
 
+    let handle = app.clone();
+    app.run_on_main_thread(move || show(&handle))
+        .map_err(|e| e.to_string())?;
     settle();
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();

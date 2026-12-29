@@ -1,5 +1,7 @@
 import {
   CheckCircle,
+  Copy,
+  FilmStrip,
   Eye,
   FileAudio,
   FileImage,
@@ -10,6 +12,7 @@ import {
   Scissors,
   X,
 } from "@phosphor-icons/react";
+import { invoke } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useState } from "react";
 import { parseTime, type Item } from "../types";
@@ -54,7 +57,7 @@ type Clip = Item["clip"];
 function ClipInput({ label, value, placeholder, onChange }: { label: string; value: string; placeholder: string; onChange: (v: string) => void }) {
   const bad = value.trim() !== "" && parseTime(value) === null;
   return (
-    <label className="flex items-center gap-1 text-[11px] text-muted">
+    <label className="flex shrink-0 items-center gap-1 text-[11px] whitespace-nowrap text-muted">
       {label}
       <input
         className={`field h-6 w-16 font-mono text-[11px] text-ink select-text ${bad ? "border-ink" : ""}`}
@@ -67,7 +70,7 @@ function ClipInput({ label, value, placeholder, onChange }: { label: string; val
   );
 }
 
-function Row({ item, index, locked, onRemove, onClip, onPreview }: { item: Item; index: number; locked: boolean; onRemove: () => void; onClip: (clip: Clip) => void; onPreview?: () => void }) {
+function Row({ item, index, locked, onRemove, onClip, onPreview, onTimeline }: { item: Item; index: number; locked: boolean; onRemove: () => void; onClip: (clip: Clip) => void; onPreview?: () => void; onTimeline: () => void }) {
   const [cutting, setCutting] = useState(item.clip !== undefined);
   const cuttable = item.info.kind === "video" || item.info.kind === "audio";
   const [leaving, setLeaving] = useState(false);
@@ -96,12 +99,17 @@ function Row({ item, index, locked, onRemove, onClip, onPreview }: { item: Item;
         <div className="truncate font-medium" title={info.path}>
           {info.name}
         </div>
-        <div className="flex items-center gap-2 text-[11px] text-muted">
-          <span className="font-mono whitespace-nowrap">{details(item)}</span>
+        <div className="flex min-w-0 items-center gap-2 overflow-hidden text-[11px] text-muted">
+          {!(cutting && !locked) && <span className="font-mono whitespace-nowrap">{details(item)}</span>}
           {cutting && !locked && (
             <span className="flex animate-fade items-center gap-2">
               <ClipInput label="Keep from" value={item.clip?.from ?? ""} placeholder="0:00" onChange={(from) => onClip({ from, to: item.clip?.to ?? "" })} />
               <ClipInput label="to" value={item.clip?.to ?? ""} placeholder="end" onChange={(to) => onClip({ from: item.clip?.from ?? "", to })} />
+              {info.duration !== null && (
+                <button className="icon-btn size-6" title="Pick on a timeline" aria-label="Pick on a timeline" onClick={onTimeline}>
+                  <FilmStrip size={14} />
+                </button>
+              )}
             </span>
           )}
           {info.metadataTags.length > 0 && (
@@ -139,9 +147,9 @@ function Row({ item, index, locked, onRemove, onClip, onPreview }: { item: Item;
         </span>
       </div>
 
-      <div className="flex w-28 shrink-0 justify-end">
-        {onPreview && info.kind === "video" && !info.error && !locked && (
-          <button className="icon-btn" title="Preview 5 seconds" aria-label="Preview 5 seconds" onClick={onPreview}>
+      <div className="flex w-36 shrink-0 justify-end">
+        {onPreview && (info.kind === "video" || info.kind === "image") && !info.error && !locked && (
+          <button className="icon-btn" title={info.kind === "video" ? "Preview 5 seconds" : "Compare before and after"} aria-label={info.kind === "video" ? "Preview 5 seconds" : "Compare before and after"} onClick={onPreview}>
             <Eye size={16} />
           </button>
         )}
@@ -157,6 +165,16 @@ function Row({ item, index, locked, onRemove, onClip, onPreview }: { item: Item;
             }}
           >
             <Scissors size={15} />
+          </button>
+        )}
+        {result && (
+          <button
+            className="icon-btn"
+            title="Copy the result"
+            aria-label="Copy the result"
+            onClick={() => invoke("copy_files", { paths: [result.outputPath] }).catch(console.error)}
+          >
+            <Copy size={15} />
           </button>
         )}
         {result && (
@@ -186,11 +204,11 @@ function Row({ item, index, locked, onRemove, onClip, onPreview }: { item: Item;
   );
 }
 
-export function Queue(props: { items: Item[]; locked: boolean; onRemove: (id: string) => void; onClip: (id: string, clip: Clip) => void; onPreview?: (id: string) => void }) {
+export function Queue(props: { items: Item[]; locked: boolean; onRemove: (id: string) => void; onClip: (id: string, clip: Clip) => void; onPreview?: (id: string) => void; onTimeline: (id: string) => void }) {
   return (
     <ul className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
       {props.items.map((item, index) => (
-        <Row key={item.id} item={item} index={index} locked={props.locked} onRemove={() => props.onRemove(item.id)} onClip={(clip) => props.onClip(item.id, clip)} onPreview={props.onPreview && (() => props.onPreview?.(item.id))} />
+        <Row key={item.id} item={item} index={index} locked={props.locked} onRemove={() => props.onRemove(item.id)} onClip={(clip) => props.onClip(item.id, clip)} onPreview={props.onPreview && (() => props.onPreview?.(item.id))} onTimeline={() => props.onTimeline(item.id)} />
       ))}
     </ul>
   );

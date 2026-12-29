@@ -32,6 +32,11 @@ ByteTrim is free and open source under the [MIT License](LICENSE).
 - **PDF** compression: image DPI, quality and grayscale.
 - **Share links**: send results through a temporary Cloudflare tunnel, active only while ByteTrim is running.
 - **5-second preview**: see how a video will look, and roughly how big it will be, before encoding all of it.
+- **Right-click compress**: "Compress with ByteTrim" in your file manager, with a small popup or silently. On Windows 11 it is under "Show more options".
+- **Cut timeline**: pick the part to keep from a strip of thumbnails.
+- **Clipboard**: Ctrl+V adds copied files or a screenshot; copy results straight back.
+- **Image compare**: drag across one picture to see before and after.
+- **My presets**: save your settings under a name.
 - **Close to tray**: keep it running in the background so it reopens instantly.
 - **Auto-update** from GitHub Releases, verified by SHA-256.
 

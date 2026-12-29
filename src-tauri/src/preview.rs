@@ -38,6 +38,14 @@ fn root() -> PathBuf {
     std::env::temp_dir().join(format!("bytetrim-preview-{}", std::process::id()))
 }
 
+/// An empty folder for a preview, clearing earlier ones.
+pub fn scratch() -> Result<PathBuf, String> {
+    clear();
+    let dir = root().join("image");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
 /// Delete every preview file.
 pub fn clear() {
     let _ = fs::remove_dir_all(root());

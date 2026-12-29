@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.3
+
+- Right-click "Compress with ByteTrim" in the file manager. A small popup shows progress and where the results went, or it can run silently with a notification. Turn it off in Settings.
+- Cut videos and audio on a timeline with thumbnails.
+- Paste copied files or a screenshot with Ctrl+V, and copy results back.
+- Compare images before and after, side by side on one picture.
+- Save your own named presets.
+- Time left while encoding, and a notification when a job finishes out of sight.
+- Fixed: the "Keep from" fields no longer wrap onto two lines.
+
 ## 1.0.2
 
 - Preview 5 seconds of a video, compressed with your current settings, before encoding all of it. Compare it with the original, pick where it starts and see the estimated size.

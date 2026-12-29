@@ -889,3 +889,69 @@ async fn every_video_format_can_be_previewed() {
     assert!(preview::file(1, "../x").is_err());
     preview::clear();
 }
+
+#[test]
+fn right_click_arguments_are_read() {
+    let here = std::env::current_exe().unwrap().display().to_string();
+    let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        crate::integrate::requested(&args(&["app", "--compress", &here, "/no/such"])),
+        vec![here.clone()]
+    );
+    assert!(crate::integrate::requested(&args(&["app", &here])).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn right_click_entries_are_added_and_removed() {
+    let home = workdir("context");
+    let program = Path::new("/opt/it's here/ByteTrim.AppImage");
+    crate::integrate::apply(true, program, &home).unwrap();
+    let entries = crate::integrate::entries(program, &home);
+    for (path, _) in &entries {
+        let text = fs::read_to_string(path).unwrap();
+        assert!(!text.contains("{script}") && !text.contains("{label}"));
+    }
+    crate::integrate::apply(false, program, &home).unwrap();
+    assert!(entries.iter().all(|(path, _)| !path.exists()));
+}
+
+#[test]
+fn image_preview_returns_both_pictures_and_leaves_nothing_behind() {
+    let dir = workdir("image-preview");
+    for ext in ["png", "tiff", "bmp", "jpg"] {
+        let input = dir.join(format!("shot.{ext}"));
+        image::RgbImage::from_fn(64, 48, |x, y| image::Rgb([x as u8 * 4, y as u8 * 5, 90]))
+            .save(&input)
+            .unwrap();
+        let shown = crate::extras::image_preview(&input, &options()).unwrap();
+        assert!(shown.before.starts_with("data:image/"), "{ext}");
+        assert!(shown.after.starts_with("data:image/"), "{ext}");
+    }
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_gets_thumbnails() {
+    let Some(tools) = tools() else { return };
+    let input = workdir("thumbs").join("clip.mp4");
+    let made = std::process::Command::new(&tools.ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=30",
+        ])
+        .args(["-t", "6"])
+        .arg(&input)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let frames = crate::extras::thumbnails(&tools, &input, 6.0, 10)
+        .await
+        .unwrap();
+    assert_eq!(frames.len(), 10);
+}

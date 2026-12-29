@@ -1,6 +1,6 @@
 [package]
 name = "bytetrim"
-version = "1.0.2"
+version = "1.0.3"
 description = "Fast, lightweight desktop media compressor and privacy metadata wiper"
 authors = ["Enderman9990 <228617713+Enderman9990@users.noreply.github.com>"]
 license = "MIT"
@@ -15,6 +15,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+arboard = { version = "3.6", features = ["wayland-data-control"] }
+base64 = "0.22"
 flate2 = "1.2.0"
 getrandom = "0.3"
 heif-oxide = "0.4"
@@ -28,6 +30,7 @@ sha2 = "0.10"
 tar = "0.4.47"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tokio = { version = "1", features = ["process", "io-util", "sync", "rt", "macros", "net", "fs", "time"] }
@@ -35,6 +38,9 @@ tokio-util = "0.7.20"
 ureq = "3"
 webp = "0.3.1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
 
 [profile.release]
 codegen-units = 1

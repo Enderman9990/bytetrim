@@ -1,7 +1,9 @@
 //! ByteTrim backend: Tauri commands over the compression modules.
 
+mod extras;
 mod ffmpeg;
 mod install;
+mod integrate;
 mod job;
 mod options;
 mod pdf;
@@ -26,6 +28,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow};
+use tauri_plugin_notification::NotificationExt;
 use tokio_util::sync::CancellationToken;
 
 use options::TrimOptions;
@@ -163,6 +166,139 @@ fn open_preview(preview: u64, which: String) -> Result<(), String> {
 #[tauri::command]
 fn close_preview() {
     preview::clear();
+}
+
+/// The clipboard stays owned by one object: on Linux the copy lives in it.
+#[derive(Default)]
+struct Board(Mutex<Option<arboard::Clipboard>>);
+
+fn with_clipboard<T>(
+    board: &Board,
+    action: impl FnOnce(&mut arboard::Clipboard) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut slot = board.0.lock().unwrap();
+    if slot.is_none() {
+        *slot = Some(arboard::Clipboard::new().map_err(|e| format!("No clipboard: {e}"))?);
+    }
+    action(slot.as_mut().expect("just filled"))
+}
+
+#[tauri::command]
+fn paste_files(app: AppHandle, board: State<'_, Board>) -> Result<Vec<String>, String> {
+    let pictures = app.path().picture_dir().map_err(|e| e.to_string())?;
+    with_clipboard(&board, |c| extras::paste(c, &pictures))
+}
+
+#[tauri::command]
+fn copy_files(board: State<'_, Board>, paths: Vec<PathBuf>) -> Result<(), String> {
+    with_clipboard(&board, |c| extras::copy(c, &paths))
+}
+
+#[tauri::command]
+async fn thumbnails(
+    path: String,
+    duration: f64,
+    custom_path: Option<String>,
+) -> Result<Vec<String>, String> {
+    let tools = ffmpeg::resolve(custom_path.as_deref())?;
+    extras::thumbnails(&tools, &PathBuf::from(path), duration, 10).await
+}
+
+#[tauri::command]
+async fn image_preview(path: String, options: TrimOptions) -> Result<extras::ImagePreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        extras::image_preview(&PathBuf::from(path), &options)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn notify(app: AppHandle, title: String, body: String) {
+    // A missing notification service is not worth an error.
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
+/// Files the right-click menu handed over that the popup has not taken yet.
+#[derive(Default)]
+struct QuickQueue(Mutex<Vec<String>>);
+
+/// Set when this copy was started only to compress from the file manager.
+struct StartedQuietly(bool);
+
+#[tauri::command]
+fn take_quick_files(queue: State<'_, QuickQueue>) -> Vec<String> {
+    std::mem::take(&mut queue.0.lock().unwrap())
+}
+
+#[tauri::command]
+fn started_quietly(quiet: State<'_, StartedQuietly>) -> bool {
+    quiet.0
+}
+
+/// A setting as the UI stored it; missing means its default.
+fn setting(app: &AppHandle, key: &str) -> Option<String> {
+    let json = settings::load(&settings_file(app).ok()?);
+    let all: serde_json::Value = serde_json::from_str(&json).ok()?;
+    all[format!("bytetrim.{key}")].as_str().map(str::to_string)
+}
+
+/// Queue files for the popup, opening it unless it is already there.
+fn quick_compress(app: &AppHandle, files: Vec<String>) {
+    app.state::<QuickQueue>().0.lock().unwrap().extend(files);
+    if app.get_webview_window("quick").is_some() {
+        let _ = app.emit("quick-files", ());
+        return;
+    }
+    // Silent mode still needs a page to do the work, just not a visible one.
+    let silent = setting(app, "silent").as_deref() == Some("true");
+    let url = tauri::WebviewUrl::App("index.html#quick".into());
+    let built = tauri::WebviewWindowBuilder::new(app, "quick", url)
+        .title("ByteTrim")
+        .inner_size(440.0, 300.0)
+        .resizable(false)
+        .center()
+        .visible(!silent)
+        .build();
+    if let Err(e) = built {
+        eprintln!("Cannot open the popup: {e}");
+    }
+}
+
+/// The popup is finished with; quit if nothing else was open.
+#[tauri::command]
+fn close_quick(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("quick") {
+        let _ = window.destroy();
+    }
+    let in_use = app
+        .get_webview_window("main")
+        .is_some_and(|w| w.is_visible().unwrap_or(false))
+        || app.tray_by_id("main").is_some()
+        || !app.state::<StartedQuietly>().0;
+    if !in_use {
+        app.exit(0);
+    }
+}
+
+#[tauri::command]
+fn open_main(app: AppHandle) {
+    window::show(&app);
+}
+
+/// Add or remove the right-click entry to match the setting.
+#[tauri::command]
+fn set_context_menu(app: AppHandle, enabled: bool) -> Result<(), String> {
+    // A development build must not point the system at itself.
+    if cfg!(debug_assertions) {
+        return Ok(());
+    }
+    let program = match update::current_target() {
+        Some(update::Target::File(p) | update::Target::Bundle(p)) => p,
+        _ => std::env::current_exe().map_err(|e| e.to_string())?,
+    };
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    integrate::apply(enabled, &program, &home)
 }
 
 #[derive(Clone, Serialize)]
@@ -351,16 +487,44 @@ fn fit_to_display(window: &WebviewWindow) -> tauri::Result<()> {
 pub fn run() {
     tauri::Builder::default()
         // First, so a second launch only brings this window back.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            window::show(app)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            let files = integrate::requested(&args);
+            if files.is_empty() {
+                window::show(app);
+            } else {
+                quick_compress(app, files);
+            }
         }))
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Jobs::default())
         .manage(Installing::default())
         .manage(Sharing::default())
+        .manage(Board::default())
+        .manage(QuickQueue::default())
         .on_window_event(|window, event| {
             // The UI asks whether to exit or keep running in the tray.
+            if window.label() != "main" {
+                if let tauri::WindowEvent::Destroyed = event {
+                    let app = window.app_handle();
+                    let main_shown = app
+                        .get_webview_window("main")
+                        .is_some_and(|w| w.is_visible().unwrap_or(false));
+                    if app.state::<StartedQuietly>().0
+                        && !main_shown
+                        && app.tray_by_id("main").is_none()
+                    {
+                        app.exit(0);
+                    }
+                }
+                // Let the popup stop its encode before it goes.
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.emit("quick-close", ());
+                }
+                return;
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.emit("close-requested", ());
@@ -386,9 +550,18 @@ pub fn run() {
                     std::thread::spawn(move || shortcut::create_once(&dir, &desktop));
                 }
             }
+            let args: Vec<String> = std::env::args().collect();
+            let files = integrate::requested(&args);
+            app.manage(StartedQuietly(!files.is_empty()));
             if let Some(window) = app.get_webview_window("main") {
                 // Cosmetic: never stop the app from starting over it.
                 let _ = fit_to_display(&window);
+                if files.is_empty() {
+                    window.show()?;
+                }
+            }
+            if !files.is_empty() {
+                quick_compress(app.handle(), files);
             }
             Ok(())
         })
@@ -406,6 +579,16 @@ pub fn run() {
             stop_share,
             update_app,
             restart_app,
+            paste_files,
+            copy_files,
+            thumbnails,
+            image_preview,
+            notify,
+            take_quick_files,
+            started_quietly,
+            close_quick,
+            open_main,
+            set_context_menu,
             close_to_tray,
             exit_app,
             load_settings,
