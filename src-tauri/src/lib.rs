@@ -368,11 +368,16 @@ pub fn run() {
         })
         .setup(|app| {
             if std::env::var_os("BYTETRIM_SMOKE_TRAY").is_some() {
-                let result = window::self_test(app.handle());
-                if let Err(e) = &result {
-                    eprintln!("Tray check failed: {e}");
-                }
-                std::process::exit(i32::from(result.is_err()));
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let result = window::self_test(&handle);
+                    match &result {
+                        Ok(()) => println!("Tray check passed"),
+                        Err(e) => eprintln!("Tray check failed: {e}"),
+                    }
+                    std::process::exit(i32::from(result.is_err()));
+                });
+                return Ok(());
             }
             if let Ok(dir) = app.path().app_local_data_dir() {
                 let _ = ffmpeg::MANAGED_DIR.set(dir.join("bin"));

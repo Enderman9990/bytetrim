@@ -1,5 +1,7 @@
 //! Closing to the tray, so the app reopens at once and a share link stays up.
 
+use std::time::Duration;
+
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
@@ -60,15 +62,30 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Hide to the tray and come back, for CI to run on each system.
+/// Hide to the tray and come back, for CI to run on each system. Call it off the
+/// main thread: Linux applies a hide or show only once the event loop turns.
 pub fn self_test(app: &AppHandle) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No window")?;
+    let settle = || std::thread::sleep(Duration::from_secs(1));
     let visible = || window.is_visible().map_err(|e| e.to_string());
-    hide(app).map_err(|e| e.to_string())?;
+
+    settle();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(hide(&handle).map_err(|e| e.to_string()));
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())??;
+    settle();
     if visible()? || app.tray_by_id(TRAY).is_none() {
         return Err("The window did not go to the tray".into());
     }
-    show(app);
+
+    let handle = app.clone();
+    app.run_on_main_thread(move || show(&handle))
+        .map_err(|e| e.to_string())?;
+    settle();
     if !visible()? {
         return Err("The window did not come back".into());
     }
