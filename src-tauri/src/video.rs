@@ -535,9 +535,9 @@ async fn video(
                         a.extend(args!["-x265-params", format!("pass={pass}:stats=x265.log")]);
                     } else {
                         a.extend(args![
-                            "-pass",
+                            "-pass:v",
                             pass,
-                            "-passlogfile",
+                            "-passlogfile:v",
                             path_arg(&temp.0.join("pass"))?
                         ]);
                     }
