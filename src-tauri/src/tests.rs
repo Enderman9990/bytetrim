@@ -1,0 +1,692 @@
+//! End-to-end checks on real files. The media tests need ffmpeg on the machine
+//! and are skipped (loudly) without it.
+
+use std::fs;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+use img_parts::ImageEXIF;
+use lopdf::{dictionary, Document, Object, Stream};
+use tokio_util::sync::CancellationToken;
+
+use crate::ffmpeg::{self, Tools};
+use crate::options::*;
+use crate::{install, pdf, photo, probe, settings, share, shortcut, strip, update, video};
+
+fn workdir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bytetrim-test-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn options() -> TrimOptions {
+    TrimOptions {
+        mode: Mode::Target,
+        target_mb: 1.0,
+        crf: 23,
+        encoder: Encoder::Auto,
+        speed: Speed::Fast,
+        resolution: None,
+        fps: None,
+        audio_bitrate: Some(128),
+        audio_format: AudioFormat::Auto,
+        container: Container::Keep,
+        image_format: ImageFormat::Keep,
+        image_quality: 80,
+        pdf_quality: 80,
+        pdf_dpi: None,
+        pdf_grayscale: false,
+        two_pass: true,
+        strip_metadata: true,
+        output_dir: None,
+        clip_start: None,
+        clip_end: None,
+    }
+}
+
+/// A 40x20 JPEG carrying a camera make, GPS latitude and "rotate 90" flag.
+fn tagged_jpeg(path: &Path) {
+    use exif::experimental::Writer;
+    use exif::{Field, In, Rational, Tag, Value};
+    let fields = [
+        Field {
+            tag: Tag::Make,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"SecretCam".to_vec()]),
+        },
+        Field {
+            tag: Tag::Orientation,
+            ifd_num: In::PRIMARY,
+            value: Value::Short(vec![6]),
+        },
+        Field {
+            tag: Tag::GPSLatitude,
+            ifd_num: In::PRIMARY,
+            value: Value::Rational(vec![Rational { num: 51, denom: 1 }; 3]),
+        },
+    ];
+    let mut writer = Writer::new();
+    fields.iter().for_each(|f| writer.push_field(f));
+    let mut tiff = Cursor::new(Vec::new());
+    writer.write(&mut tiff, false).unwrap();
+
+    let img = image::DynamicImage::new_rgb8(40, 20);
+    let jpeg = photo::encode(&img, image::ImageFormat::Jpeg, 90).unwrap();
+    let mut parts = img_parts::jpeg::Jpeg::from_bytes(jpeg.into()).unwrap();
+    parts.set_exif(Some(tiff.into_inner().into()));
+    fs::write(path, parts.encoder().bytes()).unwrap();
+}
+
+fn has_exif(path: &Path) -> bool {
+    let data = fs::read(path).unwrap();
+    exif::Reader::new()
+        .read_from_container(&mut Cursor::new(data))
+        .is_ok()
+}
+
+#[tokio::test]
+async fn image_metadata_is_wiped_and_orientation_baked_in() {
+    let dir = workdir("exif");
+    let input = dir.join("photo.jpg");
+    tagged_jpeg(&input);
+
+    let info = probe::inspect(&input, Err(&String::new())).await;
+    assert!(info.has_gps, "{info:?}");
+    assert_eq!((info.width, info.height), (Some(20), Some(40)));
+
+    for format in [
+        ImageFormat::Keep,
+        ImageFormat::Webp,
+        ImageFormat::Png,
+        ImageFormat::Jpeg,
+    ] {
+        let opts = TrimOptions {
+            image_format: format,
+            ..options()
+        };
+        let (out, _) = photo::process(&input, &opts).unwrap();
+        assert!(!has_exif(&out), "{format:?} leaked EXIF");
+        assert_eq!(image::image_dimensions(&out).unwrap(), (20, 40));
+    }
+
+    let keep = TrimOptions {
+        strip_metadata: false,
+        ..options()
+    };
+    let (out, _) = photo::process(&input, &keep).unwrap();
+    assert!(has_exif(&out));
+    assert!(input.exists() && out != input);
+}
+
+#[test]
+fn bmp_tiff_and_webp_round_trip() {
+    let dir = workdir("formats");
+    for ext in ["bmp", "tiff", "webp", "png"] {
+        let input = dir.join(format!("a.{ext}"));
+        image::DynamicImage::new_rgb8(32, 16).save(&input).unwrap();
+        let (out, _) = photo::process(&input, &options()).unwrap();
+        assert_eq!(out.extension().unwrap(), ext);
+        assert_eq!(image::image_dimensions(&out).unwrap(), (32, 16));
+    }
+}
+
+#[test]
+fn heic_decodes_to_jpeg() {
+    let dir = workdir("heic");
+    let input = dir.join("iphone.heic");
+    fs::write(&input, include_bytes!("../testdata/flat_red_64.heic")).unwrap();
+    let (out, note) = photo::process(&input, &options()).unwrap();
+    assert_eq!(out.extension().unwrap(), "jpg");
+    assert_eq!(note.as_deref(), Some("HEIC saved as JPEG"));
+    let pixel = image::open(&out).unwrap().to_rgb8()[(32, 32)];
+    assert!(
+        pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60,
+        "{pixel:?}"
+    );
+}
+
+#[test]
+fn pdf_metadata_is_removed_and_jpegs_shrink() {
+    let dir = workdir("pdf");
+    let input = dir.join("doc.pdf");
+
+    let noisy = image::RgbImage::from_fn(300, 300, |x, y| {
+        image::Rgb([(x * 7 + y * 13) as u8, (x * y) as u8, (x ^ y) as u8])
+    });
+    let jpeg = photo::encode(&noisy.into(), image::ImageFormat::Jpeg, 100).unwrap();
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let image_id = doc.add_object(Stream::new(
+        dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => 300, "Height" => 300,
+        "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8, "Filter" => "DCTDecode" },
+        jpeg,
+    ));
+    // Drawn two inches square, so the 300 px image sits at 150 DPI.
+    let draw = doc.add_object(Stream::new(
+        dictionary! {},
+        b"q 144 0 0 144 0 0 cm /Im0 Do Q".to_vec(),
+    ));
+    let page = doc.add_object(
+        dictionary! { "Type" => "Page", "Parent" => pages_id, "Contents" => draw,
+        "MediaBox" => vec![0.into(), 0.into(), 300.into(), 300.into()],
+        "Resources" => dictionary! { "XObject" => dictionary! { "Im0" => image_id } } },
+    );
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(
+            dictionary! { "Type" => "Pages", "Count" => 1, "Kids" => vec![page.into()] },
+        ),
+    );
+    let xmp = doc.add_object(Stream::new(
+        dictionary! { "Type" => "Metadata" },
+        b"SecretAuthorXmp".to_vec(),
+    ));
+    let catalog =
+        doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id, "Metadata" => xmp });
+    let info = doc.add_object(dictionary! { "Author" => Object::string_literal("SecretAuthor") });
+    doc.trailer.set("Root", catalog);
+    doc.trailer.set("Info", info);
+    doc.save(&input).unwrap();
+
+    assert!(pdf::inspect(&input)
+        .unwrap()
+        .tags
+        .contains(&"Author".to_string()));
+    let opts = TrimOptions {
+        pdf_quality: 40,
+        ..options()
+    };
+    let (out, _) = pdf::process(&input, &opts).unwrap();
+    let cleaned = pdf::inspect(&out).unwrap();
+    assert_eq!(cleaned.pages, 1);
+    assert!(cleaned.tags.is_empty(), "{:?}", cleaned.tags);
+    let bytes = fs::read(&out).unwrap();
+    assert!(!bytes.windows(12).any(|w| w == b"SecretAuthor"));
+    assert!(bytes.len() < fs::metadata(&input).unwrap().len() as usize);
+
+    let image = |path: &Path| {
+        let doc = Document::load(path).unwrap();
+        let dict = doc
+            .objects
+            .values()
+            .filter_map(|o| o.as_stream().ok())
+            .find(|s| s.dict.has(b"Width"))
+            .unwrap()
+            .dict
+            .clone();
+        (
+            dict.get(b"Width").unwrap().as_i64().unwrap(),
+            dict.get(b"ColorSpace").unwrap().as_name().unwrap().to_vec(),
+        )
+    };
+    assert_eq!(image(&out), (300, b"DeviceRGB".to_vec()));
+    let opts = TrimOptions {
+        pdf_dpi: Some(72),
+        pdf_grayscale: true,
+        ..options()
+    };
+    let (out, _) = pdf::process(&input, &opts).unwrap();
+    assert_eq!(image(&out), (144, b"DeviceGray".to_vec()));
+}
+
+fn tools() -> Option<Tools> {
+    let tools = ffmpeg::resolve(std::env::var("BYTETRIM_FFMPEG").ok().as_deref());
+    if tools.is_err() {
+        eprintln!("SKIPPED: ffmpeg not found");
+    }
+    tools.ok()
+}
+
+async fn make(tools: &Tools, path: &Path, args: &[&str]) {
+    let mut all = vec!["-v", "error", "-y"];
+    all.extend_from_slice(args);
+    all.push(path.to_str().unwrap());
+    ffmpeg::output(&tools.ffmpeg, &all).await.unwrap();
+}
+
+async fn run(tools: &Tools, input: &Path, opts: &TrimOptions) -> (PathBuf, u64) {
+    let kind = probe::kind_of(input).unwrap();
+    let cancel = CancellationToken::new();
+    let (out, _) = video::process(tools, input, kind, opts, &cancel, &|p, _| {
+        assert!((0.0..=100.0).contains(&p));
+    })
+    .await
+    .unwrap_or_else(|e| panic!("{}: {e}", input.display()));
+    let size = fs::metadata(&out).unwrap().len();
+    (out, size)
+}
+
+const CLIP: [&str; 8] = [
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=1280x720:rate=60:duration=8,noise=alls=40:allf=t",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=8",
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn video_lands_under_target_for_every_encoder_and_container() {
+    let Some(tools) = tools() else { return };
+    let dir = workdir("video");
+    let input = dir.join("clip.mp4");
+    let mut args = CLIP.to_vec();
+    args.extend([
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-metadata",
+        "location=+51.5000-000.1200/",
+    ]);
+    make(&tools, &input, &args).await;
+    let media = probe::probe(&tools, &input).await.unwrap();
+    assert!(media.has_gps);
+
+    for (encoder, container, two_pass) in [
+        (Encoder::Auto, Container::Mp4, true),
+        (Encoder::Auto, Container::Mp4, false),
+        (Encoder::H265, Container::Mkv, true),
+        (Encoder::Av1, Container::Mp4, true),
+        (Encoder::Auto, Container::Webm, true),
+    ] {
+        let opts = TrimOptions {
+            encoder,
+            container,
+            two_pass,
+            target_mb: 1.5,
+            ..options()
+        };
+        let (out, size) = run(&tools, &input, &opts).await;
+        eprintln!("{encoder:?} {container:?} two_pass={two_pass}: {size} bytes");
+        assert!(size <= 1_500_000, "{encoder:?} overshot: {size}");
+        assert!(size > 600_000, "{encoder:?} wasted the budget: {size}");
+        let media = probe::probe(&tools, &out).await.unwrap();
+        assert!(!media.has_gps, "location survived");
+    }
+
+    let opts = TrimOptions {
+        mode: Mode::Crf,
+        crf: 30,
+        resolution: Some(480),
+        fps: Some(30),
+        audio_bitrate: None,
+        ..options()
+    };
+    let (out, _) = run(&tools, &input, &opts).await;
+    let media = probe::probe(&tools, &out).await.unwrap();
+    let stream = media.video.unwrap();
+    assert_eq!((stream.width, stream.height), (854, 480));
+    assert!((stream.fps - 30.0).abs() < 0.5);
+    assert!(!media.has_audio);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn extra_video_containers() {
+    let Some(tools) = tools() else { return };
+    let dir = workdir("containers");
+    for (ext, expected) in [
+        ("avi", "avi"),
+        ("ts", "ts"),
+        ("flv", "flv"),
+        ("m4v", "mp4"),
+        ("wmv", "mp4"),
+        ("mov", "mov"),
+        ("webm", "webm"),
+    ] {
+        let input = dir.join(format!("in_{ext}.{ext}"));
+        let mut args = CLIP.to_vec();
+        // Give ffmpeg an explicit muxer for .m4v, which defaults to raw video.
+        if ext == "m4v" {
+            args.extend(["-c:v", "libx264", "-c:a", "aac", "-f", "mp4"]);
+        }
+        if ext == "webm" {
+            args.extend(["-deadline", "realtime", "-cpu-used", "8", "-b:v", "3M"]);
+        }
+        make(&tools, &input, &args).await;
+        let (out, size) = run(&tools, &input, &options()).await;
+        eprintln!("{ext}: {size} bytes");
+        assert_eq!(out.extension().unwrap(), expected);
+        assert!(size <= 1_000_000, "{ext} overshot: {size}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn audio_formats() {
+    let Some(tools) = tools() else { return };
+    let dir = workdir("audio");
+    for (ext, expected) in [
+        ("mp3", "mp3"),
+        ("wav", "mp3"),
+        ("flac", "mp3"),
+        ("m4a", "m4a"),
+        ("aac", "aac"),
+        ("ogg", "ogg"),
+        ("opus", "opus"),
+    ] {
+        let input = dir.join(format!("in_{ext}.{ext}"));
+        make(
+            &tools,
+            &input,
+            &["-f", "lavfi", "-i", "sine=frequency=440:duration=20"],
+        )
+        .await;
+        let opts = TrimOptions {
+            target_mb: 0.2,
+            ..options()
+        };
+        let (out, size) = run(&tools, &input, &opts).await;
+        eprintln!("{ext}: {size} bytes");
+        assert_eq!(out.extension().unwrap(), expected);
+        assert!(size <= 200_000, "{ext} overshot: {size}");
+    }
+}
+
+#[tokio::test]
+async fn cancel_and_failure_leave_no_output_behind() {
+    let Some(tools) = tools() else { return };
+    let dir = workdir("cancel");
+    let input = dir.join("clip.mp4");
+    make(&tools, &input, &CLIP).await;
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let kind = probe::Kind::Video;
+    let result = video::process(&tools, &input, kind, &options(), &cancel, &|_, _| {}).await;
+    assert_eq!(result.unwrap_err(), ffmpeg::CANCELLED);
+
+    let impossible = TrimOptions {
+        target_mb: 0.001,
+        ..options()
+    };
+    let cancel = CancellationToken::new();
+    assert!(
+        video::process(&tools, &input, kind, &impossible, &cancel, &|_, _| {})
+            .await
+            .is_err()
+    );
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn stripping_keeps_pixels_and_drops_metadata() {
+    let dir = workdir("strip");
+    let input = dir.join("photo.jpg");
+    tagged_jpeg(&input);
+    let opts = TrimOptions {
+        mode: Mode::Strip,
+        ..options()
+    };
+    let (out, _) = strip::image(&input, &opts).unwrap();
+    let info = probe::inspect(&out, Err(&String::new())).await;
+    assert!(!info.has_gps);
+    assert!(info.metadata_tags.iter().all(|t| t == "EXIF"), "{info:?}");
+    // The rotation flag survives, and the compressed data is untouched.
+    assert_eq!((info.width, info.height), (Some(20), Some(40)));
+    let pixels = |p: &Path| image::open(p).unwrap().to_rgb8().into_raw();
+    assert_eq!(pixels(&input), pixels(&out));
+
+    for ext in ["png", "webp", "bmp", "tiff"] {
+        let input = dir.join(format!("b.{ext}"));
+        image::DynamicImage::new_rgb8(12, 8).save(&input).unwrap();
+        let (out, _) = strip::image(&input, &opts).unwrap();
+        assert_eq!(pixels(&input), pixels(&out), "{ext}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stripping_video_and_audio_copies_the_streams() {
+    let Some(tools) = tools() else { return };
+    let dir = workdir("strip-media");
+    let input = dir.join("clip.mp4");
+    let mut args = CLIP.to_vec();
+    args.extend(["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]);
+    args.extend(["-metadata", "location=+51.5000-000.1200/"]);
+    make(&tools, &input, &args).await;
+    let opts = TrimOptions {
+        mode: Mode::Strip,
+        ..options()
+    };
+    let (out, size) = run(&tools, &input, &opts).await;
+    assert!(!probe::probe(&tools, &out).await.unwrap().has_gps);
+    let original = fs::metadata(&input).unwrap().len();
+    assert!(
+        size.abs_diff(original) < original / 20,
+        "{size} vs {original}"
+    );
+
+    for ext in ["mp3", "m4a", "flac", "opus", "wav"] {
+        let input = dir.join(format!("a.{ext}"));
+        let source = [
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=3",
+            "-metadata",
+            "artist=Secret",
+        ];
+        make(&tools, &input, &source).await;
+        let (out, _) = run(&tools, &input, &opts).await;
+        assert_eq!(out.extension().unwrap(), ext);
+        let media = probe::probe(&tools, &out).await.unwrap();
+        assert!(!media.tags.iter().any(|t| t == "Artist"), "{ext}");
+    }
+}
+
+async fn http(url: &str, path: &str, range: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let host = url.split('/').nth(2).unwrap();
+    let mut stream = tokio::net::TcpStream::connect(host).await.unwrap();
+    let request = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n{range}\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut body = Vec::new();
+    stream.read_to_end(&mut body).await.unwrap();
+    String::from_utf8_lossy(&body).into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn share_serves_only_the_chosen_files() {
+    let dir = workdir("share");
+    let file = dir.join("hello world.txt");
+    fs::write(&file, "0123456789").unwrap();
+    fs::write(dir.join("private.txt"), "secret").unwrap();
+    let server = share::serve(vec![file]).await.unwrap();
+    let url = server.url.clone();
+    let base = format!("/{}", url.split('/').nth(3).unwrap());
+
+    let page = http(&url, &format!("{base}/"), "").await;
+    assert!(page.contains("hello world.txt"));
+    let whole = http(&url, &format!("{base}/0"), "").await;
+    assert!(whole.ends_with("\r\n\r\n0123456789"), "{whole}");
+    assert!(whole.contains("filename*=UTF-8''hello%20world.txt"));
+    let part = http(&url, &format!("{base}/0"), "Range: bytes=2-4\r\n").await;
+    assert!(
+        part.starts_with("HTTP/1.1 206") && part.ends_with("234"),
+        "{part}"
+    );
+    for path in [
+        "/",
+        "/0",
+        "/wrong/0",
+        &format!("{base}/1"),
+        &format!("{base}/../private.txt"),
+    ] {
+        assert!(
+            http(&url, path, "").await.starts_with("HTTP/1.1 404"),
+            "{path}"
+        );
+    }
+    drop(server);
+}
+
+/// Needs the network and fetches ~200 MB; CI runs it on every platform.
+#[test]
+#[ignore]
+fn downloads_working_tools() {
+    let dir = std::env::var_os("BYTETRIM_TOOLS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| workdir("install"));
+    for (tool, name, flag) in [
+        (install::Tool::Ffmpeg, "ffmpeg", "-version"),
+        (install::Tool::Ffmpeg, "ffprobe", "-version"),
+        (install::Tool::Cloudflared, "cloudflared", "--version"),
+    ] {
+        let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        if !path.exists() {
+            install::download(tool, &dir, &|_| {}).unwrap();
+        }
+        let status = std::process::Command::new(&path).arg(flag).status();
+        assert!(status.unwrap().success(), "{name}");
+    }
+}
+
+fn sha256(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[test]
+fn update_is_offered_only_when_newer_and_verifiable() {
+    let target = update::Target::Deb;
+    let json = |tag: &str, digest: &str| {
+        format!(
+            r#"{{"tag_name":"{tag}","assets":[{{"name":"ByteTrim_amd64.deb",
+            "browser_download_url":"https://example.invalid/a.deb","digest":{digest}}}]}}"#
+        )
+    };
+    let good = json("v1.10.0", r#""sha256:ab""#);
+    let release = update::parse(&good, "1.9.3", &target).unwrap().unwrap();
+    assert_eq!(
+        (release.version.as_str(), release.sha256.as_str()),
+        ("1.10.0", "ab")
+    );
+    assert_eq!(update::parse(&good, "1.10.0", &target).unwrap(), None);
+    assert_eq!(update::parse(&good, "2.0.0", &target).unwrap(), None);
+    assert!(update::parse(&json("v2.0.0", "null"), "1.0.0", &target).is_err());
+    let other = update::Target::Bundle("x.app".into());
+    assert!(update::parse(&good, "1.0.0", &other).is_err());
+}
+
+/// The real download, checksum and swap, against a local server.
+#[tokio::test(flavor = "multi_thread")]
+async fn update_replaces_the_app_only_when_the_checksum_matches() {
+    let dir = workdir("update");
+    let payload = b"new program".to_vec();
+    let asset = dir.join("asset.bin");
+    fs::write(&asset, &payload).unwrap();
+
+    // A macOS update is a tarred .app folder.
+    let archive = dir.join("asset.tar.gz");
+    let gz = flate2::write::GzEncoder::new(
+        fs::File::create(&archive).unwrap(),
+        flate2::Compression::fast(),
+    );
+    let mut tar = tar::Builder::new(gz);
+    tar.append_path_with_name(&asset, "ByteTrim.app/program")
+        .unwrap();
+    tar.into_inner().unwrap().finish().unwrap();
+    let tarred = fs::read(&archive).unwrap();
+
+    let server = share::serve(vec![asset, archive]).await.unwrap();
+    let release = |index: usize, sha256: String| update::Release {
+        version: "9.9.9".into(),
+        url: format!("{}{index}", server.url),
+        sha256,
+    };
+    let program = dir.join("ByteTrim.bin");
+    let bundle = dir.join("Installed.app");
+    fs::write(&program, "old program").unwrap();
+    fs::create_dir(&bundle).unwrap();
+    fs::write(bundle.join("program"), "old program").unwrap();
+
+    let file = update::Target::File(program.clone());
+    let app = update::Target::Bundle(bundle.clone());
+    let cases = [
+        (file, release(0, sha256(&payload)), program.clone()),
+        (app, release(1, sha256(&tarred)), bundle.join("program")),
+    ];
+    for (target, good, installed) in cases {
+        let bad = update::Release {
+            sha256: sha256(b"something else"),
+            ..good.clone()
+        };
+        let t = target.clone();
+        let result = tokio::task::spawn_blocking(move || update::apply(&bad, &t, &|_| {}));
+        assert!(result.await.unwrap().unwrap_err().contains("checksum"));
+        assert_eq!(fs::read_to_string(&installed).unwrap(), "old program");
+
+        let result = tokio::task::spawn_blocking(move || update::apply(&good, &target, &|_| {}));
+        result.await.unwrap().unwrap();
+        assert_eq!(fs::read(&installed).unwrap(), payload);
+    }
+}
+
+#[test]
+fn shortcut_is_written_once() {
+    let dir = workdir("shortcut");
+    let program = std::env::current_exe().unwrap();
+    shortcut::write(&dir, &program).unwrap();
+    shortcut::write(&dir, &program).unwrap();
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clips_are_cut_in_every_mode() {
+    let Some(tools) = tools() else { return };
+    let dir = workdir("clip");
+    let input = dir.join("clip.mp4");
+    let mut args = CLIP.to_vec();
+    args.extend([
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-g",
+        "30",
+        "-c:a",
+        "aac",
+    ]);
+    make(&tools, &input, &args).await;
+
+    for mode in [Mode::Target, Mode::Crf, Mode::Strip] {
+        let opts = TrimOptions {
+            mode,
+            clip_start: Some(2.0),
+            clip_end: Some(5.0),
+            ..options()
+        };
+        let (out, _) = run(&tools, &input, &opts).await;
+        let length = probe::probe(&tools, &out).await.unwrap().duration.unwrap();
+        assert!((length - 3.0).abs() < 0.6, "{mode:?}: {length}");
+    }
+
+    let backwards = TrimOptions {
+        clip_start: Some(5.0),
+        clip_end: Some(2.0),
+        ..options()
+    };
+    let cancel = CancellationToken::new();
+    let kind = probe::Kind::Video;
+    let result = video::process(&tools, &input, kind, &backwards, &cancel, &|_, _| {}).await;
+    assert!(result.unwrap_err().contains("end after"));
+}
+
+#[test]
+fn settings_round_trip_and_reject_garbage() {
+    let file = workdir("settings").join("nested").join("settings.json");
+    assert_eq!(settings::load(&file), "{}");
+    settings::save(&file, r#"{"bytetrim.theme":"\"dark\""}"#).unwrap();
+    settings::save(&file, r#"{"bytetrim.theme":"\"light\""}"#).unwrap();
+    assert!(settings::save(&file, "not json").is_err());
+    assert!(settings::load(&file).contains("light"));
+}

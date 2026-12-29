@@ -1,0 +1,45 @@
+[package]
+name = "bytetrim"
+version = "1.0.0"
+description = "Fast, lightweight desktop media compressor and privacy metadata wiper"
+authors = ["robloxguyscripts-jpg <228617713+robloxguyscripts-jpg@users.noreply.github.com>"]
+license = "MIT"
+repository = "https://github.com/robloxguyscripts-jpg/bytetrim"
+edition = "2021"
+
+[lib]
+name = "bytetrim_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+flate2 = "1.2.0"
+getrandom = "0.3"
+heif-oxide = "0.4"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tiff"] }
+img-parts = "0.4.2"
+kamadak-exif = "0.6.2"
+lopdf = "0.48"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10"
+tar = "0.4.47"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["process", "io-util", "sync", "rt", "macros", "net", "fs", "time"] }
+tokio-util = "0.7.20"
+ureq = "3"
+webp = "0.3.1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

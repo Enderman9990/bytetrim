@@ -1,0 +1,189 @@
+import {
+  CheckCircle,
+  FileAudio,
+  FileImage,
+  FilePdf,
+  FileVideo,
+  FolderOpen,
+  MapPin,
+  Scissors,
+  X,
+} from "@phosphor-icons/react";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { useEffect, useState } from "react";
+import { parseTime, type Item } from "../types";
+
+const ICONS = { video: FileVideo, audio: FileAudio, image: FileImage, pdf: FilePdf };
+
+function details(item: Item): string {
+  const { width, height, duration, pages } = item.info;
+  const parts: string[] = [];
+  if (width && height) parts.push(`${width}×${height}`);
+  if (duration) {
+    const s = Math.round(duration);
+    parts.push(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`);
+  }
+  if (pages) parts.push(`${pages} ${pages === 1 ? "page" : "pages"}`);
+  return parts.join(" · ");
+}
+
+/** Counts from zero to `target` once, then stops requesting frames. */
+function useCountUp(target: number | undefined) {
+  const [value, setValue] = useState(0);
+  useEffect(() => {
+    if (target === undefined) return setValue(0);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return setValue(target);
+    let frame = 0;
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = Math.min((now - start) / 500, 1);
+      setValue(target * (1 - (1 - t) ** 3));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [target]);
+  return value;
+}
+
+type Clip = Item["clip"];
+
+function ClipInput({ label, value, placeholder, onChange }: { label: string; value: string; placeholder: string; onChange: (v: string) => void }) {
+  const bad = value.trim() !== "" && parseTime(value) === null;
+  return (
+    <label className="flex items-center gap-1 text-[11px] text-muted">
+      {label}
+      <input
+        className={`field h-6 w-16 font-mono text-[11px] text-ink select-text ${bad ? "border-ink" : ""}`}
+        value={value}
+        placeholder={placeholder}
+        aria-invalid={bad}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </label>
+  );
+}
+
+function Row({ item, index, locked, onRemove, onClip }: { item: Item; index: number; locked: boolean; onRemove: () => void; onClip: (clip: Clip) => void }) {
+  const [cutting, setCutting] = useState(item.clip !== undefined);
+  const cuttable = item.info.kind === "video" || item.info.kind === "audio";
+  const [leaving, setLeaving] = useState(false);
+  const remove = () => {
+    setLeaving(true);
+    setTimeout(onRemove, 180);
+  };
+  const Icon = ICONS[item.info.kind];
+  const { result, info } = item;
+  const problem = item.error ?? (item.status === "ready" ? info.error : null);
+  const savings = useCountUp(result?.savingsPercent);
+
+  return (
+    <li
+      className={`${leaving ? "row-leaving" : ""} relative flex animate-rise items-center gap-3 border-b border-line px-3 py-2 transition-colors last:border-b-0 hover:bg-canvas`}
+      style={{ animationDelay: `${Math.min(index, 10) * 35}ms` }}
+    >
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line text-muted">
+        {item.status === "done" ? (
+          <CheckCircle size={20} weight="bold" className="animate-pop text-ink" />
+        ) : (
+          <Icon size={20} />
+        )}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-medium" title={info.path}>
+          {info.name}
+        </div>
+        <div className="flex items-center gap-2 text-[11px] text-muted">
+          <span className="font-mono whitespace-nowrap">{details(item)}</span>
+          {cutting && !locked && (
+            <span className="flex animate-fade items-center gap-2">
+              <ClipInput label="Keep from" value={item.clip?.from ?? ""} placeholder="0:00" onChange={(from) => onClip({ from, to: item.clip?.to ?? "" })} />
+              <ClipInput label="to" value={item.clip?.to ?? ""} placeholder="end" onChange={(to) => onClip({ from: item.clip?.from ?? "", to })} />
+            </span>
+          )}
+          {info.metadataTags.length > 0 && (
+            <span
+              className={`inline-flex shrink-0 items-center gap-0.5 rounded border px-1 font-semibold ${
+                info.hasGps ? "border-ink text-ink" : "border-line"
+              }`}
+              title={info.metadataTags.join(", ")}
+            >
+              {info.hasGps && <MapPin size={11} weight="bold" />}
+              {info.hasGps ? "GPS" : info.kind === "image" ? "EXIF" : "META"}
+            </span>
+          )}
+          {problem ? (
+            <span className="truncate font-medium text-ink" title={problem}>
+              Error: {problem}
+            </span>
+          ) : item.status === "working" ? (
+            <span className="truncate">{item.stage}</span>
+          ) : (
+            result?.note && <span className="truncate">{result.note}</span>
+          )}
+        </div>
+      </div>
+
+      <div className="grid shrink-0 grid-cols-[76px_76px_60px] items-baseline gap-2 text-right font-mono text-xs tabular-nums">
+        <span className="text-muted">{info.sizeLabel}</span>
+        <span className="font-semibold">{result?.outputSizeLabel ?? (item.status === "working" ? "" : "—")}</span>
+        <span className="font-semibold">
+          {result
+            ? `${savings >= 0 ? "−" : "+"}${Math.abs(savings).toFixed(1)}%`
+            : item.status === "working"
+              ? `${Math.floor(item.percent)}%`
+              : ""}
+        </span>
+      </div>
+
+      <div className="flex w-21 shrink-0 justify-end">
+        {cuttable && !locked && (
+          <button
+            className={`icon-btn ${cutting ? "bg-line text-ink" : ""}`}
+            title="Cut a part of this file"
+            aria-label="Cut a part of this file"
+            aria-pressed={cutting}
+            onClick={() => {
+              if (cutting) onClip(undefined);
+              setCutting(!cutting);
+            }}
+          >
+            <Scissors size={15} />
+          </button>
+        )}
+        {result && (
+          <button
+            className="icon-btn"
+            title="Reveal in Folder"
+            aria-label="Reveal in Folder"
+            onClick={() => revealItemInDir(result.outputPath).catch(console.error)}
+          >
+            <FolderOpen size={16} />
+          </button>
+        )}
+        {!locked && (
+          <button className="icon-btn" title="Remove" aria-label="Remove" onClick={remove}>
+            <X size={14} />
+          </button>
+        )}
+      </div>
+
+      {item.status === "working" && (
+        <div
+          className="sheen absolute bottom-0 left-0 h-0.5 overflow-hidden bg-accent transition-[width] duration-300"
+          style={{ width: `${Math.max(item.percent, 2)}%` }}
+        />
+      )}
+    </li>
+  );
+}
+
+export function Queue(props: { items: Item[]; locked: boolean; onRemove: (id: string) => void; onClip: (id: string, clip: Clip) => void }) {
+  return (
+    <ul className="min-h-0 overflow-y-auto">
+      {props.items.map((item, index) => (
+        <Row key={item.id} item={item} index={index} locked={props.locked} onRemove={() => props.onRemove(item.id)} onClip={(clip) => props.onClip(item.id, clip)} />
+      ))}
+    </ul>
+  );
+}

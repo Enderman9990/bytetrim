@@ -1,0 +1,210 @@
+# ByteTrim
+
+A small, fast desktop app that shrinks media to a size you choose and removes
+private metadata. Built with Tauri 2, Rust, React and Tailwind CSS. Files are
+processed on your computer.
+
+ByteTrim is free and open source under the [MIT License](LICENSE).
+
+[Download](https://github.com/robloxguyscripts-jpg/bytetrim/releases/latest) ·
+[Features](#features) · [Install](#install) · [Documentation](#documentation) ·
+[Build from source](#build-from-source)
+
+![ByteTrim after trimming a video and a photo](docs/screenshots/queue.png)
+
+| Drop files | Custom settings | Share a link |
+| --- | --- | --- |
+| ![Empty window](docs/screenshots/empty.png) | ![Custom settings open](docs/screenshots/custom.png) | ![Share dialog](docs/screenshots/share.png) |
+
+## Features
+
+- **Exact target size** for video and audio: presets (9.5, 24, 48 MB) or any
+  number. The result is measured, and re-encoded lower if it went over.
+- **Quality mode** (CRF 18-32), H.264 (CPU or GPU), H.265 and AV1, resolution
+  (including automatic) and frame-rate caps, 2-pass encoding.
+- **Cut a clip**: keep only part of a video or audio file.
+- **Metadata wiping**: EXIF, GPS, camera serials, XMP and container tags.
+  *Strip only* does it without recompressing.
+- **PDF** compression: image DPI, quality and grayscale.
+- **Share links**: send results through a temporary Cloudflare tunnel.
+- **Auto-update** from GitHub Releases, verified by SHA-256.
+
+| Type | Input |
+| --- | --- |
+| Video | mp4, mov, mkv, webm, avi, m4v, ts, flv, wmv |
+| Audio | mp3, wav, flac, m4a, aac, ogg, opus |
+| Image | png, jpg, webp, heic, heif, tiff, bmp |
+| Document | pdf |
+
+HEIC is read but not written; it is saved as JPEG unless you only strip it.
+Originals are never changed: results get a `_trimmed` suffix.
+
+## Install
+
+Download from [Releases](https://github.com/robloxguyscripts-jpg/bytetrim/releases/latest).
+The builds are not code-signed, so your system may warn you the first time.
+
+### Windows (x64)
+
+Run `ByteTrim_<version>_x64-setup.exe`, or use the portable
+`bytetrim-windows-x64.exe` (needs the WebView2 runtime, included with
+Windows 10/11). If SmartScreen appears, choose **More info > Run anyway**.
+
+### macOS (Apple Silicon)
+
+Open the `.dmg` and drag ByteTrim to **Applications**. If macOS says the app is
+damaged or cannot be checked:
+
+```sh
+xattr -cr /Applications/ByteTrim.app
+```
+
+Intel Macs are not supported.
+
+### Linux (x86_64)
+
+```sh
+chmod +x bytetrim-linux-x86_64.AppImage && ./bytetrim-linux-x86_64.AppImage
+```
+
+or `sudo apt install ./ByteTrim_<version>_amd64.deb`.
+
+## Use
+
+1. Drop files or folders onto the window.
+2. Pick a size, or **Strip only**. **Custom** opens the detailed settings.
+3. Press **Trim Files**. Reveal a result in its folder, or **Share** them all.
+
+Shortcuts: `Ctrl/Cmd+O` adds files, `Ctrl/Cmd+Enter` trims.
+
+## Documentation
+
+### Size targets
+
+Sizes use decimal units: 1 MB is 1,000,000 bytes. ByteTrim works out the video
+and audio bitrates from the duration, encodes, then measures the file. If it is
+over the target it encodes again at a lower bitrate. A file that cannot fit is
+reported as an error and removed, never saved as a success.
+
+| Preset | Target |
+| --- | --- |
+| Discord | 9.5 MB |
+| Social | 24 MB |
+| Nitro | 48 MB |
+
+Clicking a preset restores the standard settings at that size. **Custom** brings
+back the settings you last changed.
+
+### Settings
+
+| Setting | What it does |
+| --- | --- |
+| Aim for | A file size, or a quality level (CRF 18-32, lower is sharper) |
+| Resolution | Auto picks a size that stays sharp at the target; or Original, 1080p, 720p, 480p (shorter side) |
+| Frame rate | Original, 60 or 30 fps (never raises it) |
+| Codec | Auto (H.264, or VP9 for WebM), H.264 CPU/GPU, H.265, AV1 |
+| Speed | Fast, Balanced, Max Quality |
+| Format | MP4, WebM, MKV or Keep Original |
+| Audio | 192k, 128k, 64k or mute; audio files can become MP3, Opus or AAC |
+| 2-Pass | More accurate sizing where the codec supports it |
+| Image format and quality | Keep Original, WebP, JPEG, PNG; PNG, TIFF and BMP are lossless |
+| PDF | Image DPI, image quality, grayscale (applies to JPEG images inside) |
+
+Settings and theme are saved automatically and kept across updates.
+
+### Removing metadata
+
+With **Strip EXIF / GPS** on, outputs carry no EXIF, GPS, camera or container
+tags. **Strip only** removes them without recompressing:
+
+- Video and audio streams are copied. Cover art and data tracks are dropped.
+- JPEG, PNG and WebP pixels are untouched; only the rotation flag is kept.
+- HEIC metadata is blanked in place. TIFF is rewritten losslessly.
+- PDF document information and XMP are removed.
+
+Colour profiles are kept so images look the same.
+
+### Cutting a clip
+
+Press the scissors on a video or audio row and type where to start and stop
+(`90`, `1:30` or `1:02:03`). With **Strip only**, cuts land on the nearest
+keyframe.
+
+### Updates
+
+On launch ByteTrim asks GitHub for the latest release, downloads it, checks the
+SHA-256 GitHub publishes, replaces itself and offers a restart. The checksum
+detects a corrupted download; the builds are not signed. On Linux, the `.deb`
+install asks for your password.
+
+### Network use
+
+Your files stay on your computer unless you share them. ByteTrim connects only
+to check for updates, to download missing tools, and to run a share link.
+
+### Troubleshooting
+
+| Problem | Try |
+| --- | --- |
+| "FFmpeg missing" | Press **Retry** on the download bar, or choose your own binary from the FFmpeg badge |
+| Target too small | Raise the target, cut a shorter clip, or lower the resolution |
+| H.264 GPU unavailable | Choose a CPU codec |
+| Share link does not open at once | Wait a few seconds for the new address to resolve |
+| Password-protected PDF | Remove the password first |
+
+Animated images are not supported, and only the first page of a TIFF is kept.
+
+## What happens on first launch
+
+- If FFmpeg or cloudflared are missing, ByteTrim downloads them into its own
+  data folder and checks their SHA-256. FFmpeg comes from
+  [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (Windows) or
+  [martin-riedl.de](https://ffmpeg.martin-riedl.de/) (macOS, Linux);
+  cloudflared from [Cloudflare](https://github.com/cloudflare/cloudflared/releases).
+  They are separate programs under their own licenses. A custom FFmpeg can be
+  chosen from the FFmpeg badge.
+- A desktop shortcut is created, once.
+
+## Sharing
+
+A share link is public: anyone who has it can download those files while
+ByteTrim is open and sharing. The address contains a random token. Press
+**Stop sharing** when you are done. Speed depends on your upload connection;
+Cloudflare's quick tunnels carry no uptime guarantee.
+
+## Build from source
+
+Needs Node 22+, stable Rust and the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+```sh
+npm ci
+npm run tauri dev
+npm run tauri build
+```
+
+Tests (media tests are skipped unless FFmpeg is found):
+
+```sh
+npm run build
+cd src-tauri && cargo test
+```
+
+Pushing a tag such as `v1.0.0` tests, builds and publishes all three platforms.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `src/` | React interface |
+| `src-tauri/src/` | Rust: compression, metadata, sharing, updates |
+| `.github/workflows/` | Tests, builds and releases |
+
+## Contributing
+
+Bug reports and pull requests are welcome through
+[GitHub Issues](https://github.com/robloxguyscripts-jpg/bytetrim/issues).
+
+## License
+
+[MIT](LICENSE). Copyright (c) 2026 robloxguyscripts-jpg.

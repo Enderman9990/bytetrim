@@ -1,0 +1,96 @@
+name: Test and build
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            exe: .exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            exe: ""
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            exe: ""
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev patchelf file
+
+      - run: npm ci
+      - run: npm run build
+
+      # Uses the app's own downloader, so the links users depend on are tested.
+      - name: Test tool downloads
+        shell: bash
+        working-directory: src-tauri
+        env:
+          BYTETRIM_TOOLS_DIR: ${{ runner.temp }}/tools
+          BYTETRIM_GITHUB_TOKEN: ${{ github.token }}
+        run: cargo test --release --target ${{ matrix.target }} downloads_working_tools -- --ignored --nocapture
+
+      - name: Tests
+        shell: bash
+        working-directory: src-tauri
+        env:
+          BYTETRIM_FFMPEG: ${{ runner.temp }}/tools/ffmpeg${{ matrix.exe }}
+        run: |
+          test -f "$BYTETRIM_FFMPEG"
+          cargo test --release --target ${{ matrix.target }} -- --nocapture
+
+      - run: npx tauri build --target ${{ matrix.target }}
+
+      # The updater looks for these exact names (src-tauri/src/update.rs).
+      - name: Collect downloads
+        shell: bash
+        run: |
+          mkdir out
+          release="src-tauri/target/${{ matrix.target }}/release"
+          case "$RUNNER_OS" in
+            Windows)
+              cp "$release/bytetrim.exe" out/bytetrim-windows-x64.exe
+              cp "$release"/bundle/nsis/*-setup.exe out/ ;;
+            macOS)
+              cp "$release"/bundle/dmg/*.dmg out/
+              tar -C "$release/bundle/macos" -czf out/bytetrim-macos-arm64.app.tar.gz ByteTrim.app ;;
+            Linux)
+              cp "$release"/bundle/appimage/*.AppImage out/bytetrim-linux-x86_64.AppImage
+              cp "$release"/bundle/deb/*.deb out/ ;;
+          esac
+          ls -l out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bytetrim-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
