@@ -635,9 +635,62 @@ async fn update_replaces_the_app_only_when_the_checksum_matches() {
 fn shortcut_is_written_once() {
     let dir = workdir("shortcut");
     let program = std::env::current_exe().unwrap();
-    shortcut::write(&dir, &program).unwrap();
-    shortcut::write(&dir, &program).unwrap();
+    shortcut::write(&dir, &program, None).unwrap();
+    shortcut::write(&dir, &program, None).unwrap();
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "(New-Object -ComObject WScript.Shell).CreateShortcut($env:BT_LINK).TargetPath",
+            ])
+            .env("BT_LINK", dir.join("ByteTrim.lnk"))
+            .output()
+            .unwrap();
+        let target = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            PathBuf::from(target.trim()).file_name(),
+            program.file_name()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn old_shortcuts_are_replaced_and_deleted_ones_stay_deleted() {
+    let dir = workdir("shortcut-upgrade");
+    let (data, desktop) = (dir.join("data"), dir.join("desktop"));
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir_all(&desktop).unwrap();
+    let program = std::env::current_exe().unwrap();
+    fs::write(data.join("shortcut-created"), b"").unwrap();
+
+    // What 1.0.1 left behind.
+    let link = desktop.join(if cfg!(target_os = "macos") {
+        "ByteTrim"
+    } else {
+        "ByteTrim.desktop"
+    });
+    if cfg!(target_os = "macos") {
+        std::os::unix::fs::symlink("/nowhere/ByteTrim.app", &link).unwrap();
+    } else {
+        fs::write(&link, "[Desktop Entry]\nName=ByteTrim\nExec=/nowhere\n").unwrap();
+    }
+
+    shortcut::refresh(&data, &desktop, &program);
+    if cfg!(target_os = "macos") {
+        assert_eq!(fs::read_link(&link).unwrap(), program);
+    } else {
+        let text = fs::read_to_string(&link).unwrap();
+        assert!(text.contains(&program.display().to_string()) && text.contains("Icon="));
+    }
+
+    fs::remove_file(&link).unwrap();
+    fs::remove_file(data.join("shortcut-v2")).unwrap();
+    shortcut::refresh(&data, &desktop, &program);
+    assert!(fs::symlink_metadata(&link).is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

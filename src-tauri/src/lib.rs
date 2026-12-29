@@ -13,6 +13,7 @@ mod shortcut;
 mod strip;
 mod update;
 mod video;
+mod window;
 
 #[cfg(test)]
 mod tests;
@@ -206,7 +207,7 @@ struct Updated {
     version: String,
 }
 
-/// Install a newer release if there is one. It takes effect on restart.
+/// Install a newer release if there is one. The UI shows progress and restarts.
 #[tauri::command]
 async fn update_app(app: AppHandle) -> Result<Option<Updated>, String> {
     // A development build must never overwrite itself with a release.
@@ -221,6 +222,7 @@ async fn update_app(app: AppHandle) -> Result<Option<Updated>, String> {
         let Some(release) = update::check(&current, &target)? else {
             return Ok(None);
         };
+        let _ = app.emit("update-found", &release.version);
         update::apply(&release, &target, &|percent| {
             let _ = app.emit(
                 "tool-progress",
@@ -240,7 +242,18 @@ async fn update_app(app: AppHandle) -> Result<Option<Updated>, String> {
 
 #[tauri::command]
 fn restart_app(app: AppHandle) {
-    app.restart();
+    // Through the event loop, so the single-instance lock is released first.
+    app.request_restart();
+}
+
+#[tauri::command]
+fn close_to_tray(app: AppHandle) -> Result<(), String> {
+    window::hide(&app).map_err(|e| format!("Cannot close to the tray: {e}"))
+}
+
+#[tauri::command]
+fn exit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
@@ -287,12 +300,30 @@ fn fit_to_display(window: &WebviewWindow) -> tauri::Result<()> {
 
 pub fn run() {
     tauri::Builder::default()
+        // First, so a second launch only brings this window back.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            window::show(app)
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Jobs::default())
         .manage(Installing::default())
         .manage(Sharing::default())
+        .on_window_event(|window, event| {
+            // The UI asks whether to exit or keep running in the tray.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.emit("close-requested", ());
+            }
+        })
         .setup(|app| {
+            if std::env::var_os("BYTETRIM_SMOKE_TRAY").is_some() {
+                let result = window::self_test(app.handle());
+                if let Err(e) = &result {
+                    eprintln!("Tray check failed: {e}");
+                }
+                std::process::exit(i32::from(result.is_err()));
+            }
             if let Ok(dir) = app.path().app_local_data_dir() {
                 let _ = ffmpeg::MANAGED_DIR.set(dir.join("bin"));
                 update::cleanup();
@@ -316,13 +347,20 @@ pub fn run() {
             stop_share,
             update_app,
             restart_app,
+            close_to_tray,
+            exit_app,
             load_settings,
             save_settings
         ])
         .build(tauri::generate_context!())
         .expect("error while running ByteTrim")
         .run(|app, event| {
-            // Never leave a tunnel running after the window is gone.
+            // Clicking the Dock icon of a hidden app.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                window::show(app);
+            }
+            // Never leave a tunnel running after the app is gone.
             if let tauri::RunEvent::Exit = event {
                 if let Ok(mut share) = app.state::<Sharing>().0.try_lock() {
                     *share = None;

@@ -30,7 +30,8 @@ ByteTrim is free and open source under the [MIT License](LICENSE).
 - **Metadata wiping**: EXIF, GPS, camera serials, XMP and container tags.
   *Strip only* does it without recompressing.
 - **PDF** compression: image DPI, quality and grayscale.
-- **Share links**: send results through a temporary Cloudflare tunnel.
+- **Share links**: send results through a temporary Cloudflare tunnel, active only while ByteTrim is running.
+- **Close to tray**: keep it running in the background so it reopens instantly.
 - **Auto-update** from GitHub Releases, verified by SHA-256.
 
 | Type | Input |
@@ -181,6 +182,10 @@ A share link is public: anyone who has it can download those files while
 ByteTrim is open and sharing. The address contains a random token. Press
 **Stop sharing** when you are done. Speed depends on your upload connection;
 Cloudflare's quick tunnels carry no uptime guarantee.
+
+**A Cloudflare link is active only while ByteTrim is running.** Choosing
+**Close to tray** when you close the window keeps ByteTrim, and the link,
+running. **Exit**, **Stop sharing**, or shutting the computer down ends it.
 
 ## Build from source
 

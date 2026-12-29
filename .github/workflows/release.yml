@@ -18,6 +18,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+
+      # The release text is this version's section of CHANGELOG.md.
+      - name: Read changelog
+        run: |
+          awk -v want="## ${GITHUB_REF_NAME#v}" '$0 == want {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          grep -q . notes.md
+
       - uses: actions/download-artifact@v8
         with:
           path: out
@@ -27,4 +35,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" \
-            --title "ByteTrim $GITHUB_REF_NAME" --generate-notes --verify-tag
+            --title "ByteTrim $GITHUB_REF_NAME" --notes-file notes.md --verify-tag

@@ -45,7 +45,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev libxdo-dev libssl-dev patchelf file
+            librsvg2-dev libxdo-dev libssl-dev patchelf file xvfb
 
       - run: npm ci
       - run: npm run build
@@ -69,6 +69,20 @@ jobs:
           cargo test --release --target ${{ matrix.target }} -- --nocapture
 
       - run: npx tauri build --target ${{ matrix.target }}
+
+      # Starts the built app, sends it to the tray and brings it back.
+      - name: Test close to tray
+        shell: bash
+        timeout-minutes: 3
+        env:
+          BYTETRIM_SMOKE_TRAY: "1"
+        run: |
+          app="src-tauri/target/${{ matrix.target }}/release/bytetrim${{ matrix.exe }}"
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a dbus-run-session -- "$app"
+          else
+            "$app"
+          fi
 
       # The updater looks for these exact names (src-tauri/src/update.rs).
       - name: Collect downloads

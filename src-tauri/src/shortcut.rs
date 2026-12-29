@@ -1,13 +1,36 @@
-//! A desktop shortcut, written once on the first launch.
+//! A desktop shortcut, written on the first launch.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+fn location(desktop: &Path) -> PathBuf {
+    desktop.join(if cfg!(windows) {
+        "ByteTrim.lnk"
+    } else if cfg!(target_os = "macos") {
+        "ByteTrim"
+    } else {
+        "ByteTrim.desktop"
+    })
+}
+
+/// Whether `link` is a shortcut an earlier version wrote and should replace.
+fn outdated(link: &Path) -> bool {
+    if cfg!(windows) {
+        false
+    } else if cfg!(target_os = "macos") {
+        fs::symlink_metadata(link).is_ok_and(|m| m.file_type().is_symlink())
+    } else {
+        fs::read_to_string(link).is_ok_and(|text| text.lines().any(|l| l == "Name=ByteTrim"))
+    }
+}
 
 /// Create the shortcut in `desktop` pointing at `program` unless one exists.
-pub fn write(desktop: &Path, program: &Path) -> Result<(), String> {
+pub fn write(desktop: &Path, program: &Path, icon: Option<&Path>) -> Result<(), String> {
+    let link = location(desktop);
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let _ = icon;
     #[cfg(windows)]
     {
-        let link = desktop.join("ByteTrim.lnk");
         if link.exists() {
             return Ok(());
         }
@@ -30,7 +53,6 @@ pub fn write(desktop: &Path, program: &Path) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let link = desktop.join("ByteTrim");
         if fs::symlink_metadata(&link).is_ok() {
             return Ok(());
         }
@@ -39,7 +61,6 @@ pub fn write(desktop: &Path, program: &Path) -> Result<(), String> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         use std::os::unix::fs::PermissionsExt;
-        let link = desktop.join("ByteTrim.desktop");
         if link.exists() {
             return Ok(());
         }
@@ -48,28 +69,69 @@ pub fn write(desktop: &Path, program: &Path) -> Result<(), String> {
             .to_string()
             .replace('\\', r"\\")
             .replace('"', "\\\"");
+        let icon = icon.map_or(String::new(), |p| format!("Icon={}\n", p.display()));
         let entry = format!(
-            "[Desktop Entry]\nType=Application\nName=ByteTrim\nExec=\"{escaped}\"\n\
+            "[Desktop Entry]\nType=Application\nName=ByteTrim\nExec=\"{escaped}\"\n{icon}\
              Terminal=false\nCategories=Utility;\n"
         );
+        let executable = || fs::set_permissions(&link, fs::Permissions::from_mode(0o755));
         fs::write(&link, entry)
-            .and_then(|()| fs::set_permissions(&link, fs::Permissions::from_mode(0o755)))
-            .map_err(|e| e.to_string())
+            .and_then(|()| executable())
+            .map_err(|e| e.to_string())?;
+        trust(&link);
+        // A second change makes the desktop read the trust flag right away.
+        executable().map_err(|e| e.to_string())
     }
 }
 
-/// Runs once ever: a shortcut the user deletes stays deleted.
-pub fn create_once(data_dir: &Path, desktop: &Path) {
-    let marker = data_dir.join("shortcut-created");
+/// GNOME shows "Allow Launching" until a desktop file is marked trusted.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn trust(link: &Path) {
+    // An AppImage points these at its own libraries, which breaks `gio`.
+    let _ = std::process::Command::new("gio")
+        .arg("set")
+        .arg(link)
+        .args(["metadata::trusted", "true"])
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("GIO_MODULE_DIR")
+        .env_remove("GIO_EXTRA_MODULES")
+        .status();
+}
+
+/// Write the shortcut on first launch, or replace one from an earlier version.
+/// A shortcut the user deleted stays deleted.
+pub fn refresh(data_dir: &Path, desktop: &Path, program: &Path) {
+    let marker = data_dir.join("shortcut-v2");
     if marker.exists() {
         return;
     }
+    let first = !data_dir.join("shortcut-created").exists();
+    let link = location(desktop);
+    let old = outdated(&link);
+    let _ = fs::create_dir_all(data_dir);
+    if first || old {
+        let icon = data_dir.join("icon.png");
+        let icon = fs::write(&icon, include_bytes!("../icons/128x128.png"))
+            .is_ok()
+            .then_some(icon);
+        if old && fs::remove_file(&link).is_err() {
+            return;
+        }
+        if write(desktop, program, icon.as_deref()).is_err() {
+            return;
+        }
+    }
+    let _ = fs::write(marker, b"");
+}
+
+pub fn create_once(data_dir: &Path, desktop: &Path) {
     let program = match crate::update::current_target() {
         Some(crate::update::Target::File(p) | crate::update::Target::Bundle(p)) => p,
         _ => return,
     };
-    if write(desktop, &program).is_ok() {
-        let _ = fs::create_dir_all(data_dir);
-        let _ = fs::write(marker, b"");
+    // macOS runs a freshly downloaded app from a temporary copy; a link to that
+    // would soon point nowhere.
+    if !program.to_string_lossy().contains("/AppTranslocation/") {
+        refresh(data_dir, desktop, &program);
     }
 }

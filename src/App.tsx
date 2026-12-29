@@ -1,3 +1,5 @@
+import { CloseDialog } from "./components/CloseDialog";
+import { UpdateDialog, type Update } from "./components/UpdateDialog";
 import { FolderSimple, PencilSimple, Question, Scissors, ShareNetwork, FilePlus, FolderPlus, Moon, SlidersHorizontal, Sun, Trash, X } from "@phosphor-icons/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -54,11 +56,19 @@ export default function App() {
   const [share, setShare] = useState<{ links: ShareLinks | null } | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [seenTutorial, setSeenTutorial] = useStored("bytetrim.seenTutorial", false);
-  const [updated, setUpdated] = useState<string | null>(null);
+  const [closing, setClosing] = useState(false);
+  const [updating, setUpdate] = useState<Update | null>(null);
   const cancelled = useRef(false);
   const current = useRef<string | null>(null);
   const pathRef = useRef(ffmpegPath);
   pathRef.current = ffmpegPath;
+
+  const restarting = updating?.phase === "ready" && !updating.hidden && !running;
+  useEffect(() => {
+    if (!restarting) return;
+    const timer = setTimeout(() => invoke("restart_app"), 1200);
+    return () => clearTimeout(timer);
+  }, [restarting]);
 
   const patch = (p: Partial<typeof options>) => setOptions((o) => ({ ...o, ...p }));
   const customise = (p: Partial<typeof options>) => {
@@ -136,22 +146,46 @@ export default function App() {
   }, [addPaths]);
 
   useEffect(() => {
-    const listening = listen<{ name: string; percent: number }>("tool-progress", ({ payload }) => setTool(payload));
+    const listening = Promise.all([
+      listen<{ name: string; percent: number }>("tool-progress", ({ payload }) => {
+        if (payload.name === "update") setUpdate((u) => u && { ...u, percent: payload.percent });
+        else setTool(payload);
+      }),
+      listen<string>("update-found", ({ payload }) =>
+        setUpdate({ version: payload, percent: 0, phase: "downloading", hidden: false }),
+      ),
+    ]);
     // Tools first, then updates, so the two never share the progress bar.
     listening.then(installTools).then(async () => {
       try {
-        const update = await invoke<{ version: string } | null>("update_app");
-        if (update) setUpdated(update.version);
+        if (await invoke("update_app")) setUpdate((u) => u && { ...u, phase: "ready" });
       } catch (e) {
-        // Being offline is normal; try again on the next launch.
+        // Being offline is normal; only a download that started is worth reporting.
         console.warn(e);
+        setUpdate((u) => u && { ...u, phase: "failed", error: String(e) });
       }
       setTool(null);
     });
     return () => {
-      listening.then((off) => off());
+      listening.then((offs) => offs.forEach((off) => off()));
     };
   }, [installTools]);
+
+  useEffect(() => {
+    const listening = listen("close-requested", () => setClosing(true));
+    return () => {
+      listening.then((off) => off());
+    };
+  }, []);
+
+  const closeToTray = async () => {
+    setClosing(false);
+    try {
+      await invoke("close_to_tray");
+    } catch (e) {
+      setNotice(String(e));
+    }
+  };
 
   const startShare = async () => {
     setShareOpen(true);
@@ -329,7 +363,7 @@ export default function App() {
           ) : (
             tool && (
               <>
-                <span>{tool.name === "update" ? "Downloading an update" : `Downloading ${tool.name} (one time only)`}</span>
+                <span>{`Downloading ${tool.name} (one time only)`}</span>
                 <span className="ml-auto font-mono tabular-nums">{tool.percent}%</span>
                 <div className="sheen absolute bottom-0 left-0 h-0.5 overflow-hidden bg-accent transition-[width]" style={{ width: `${tool.percent}%` }} />
               </>
@@ -338,13 +372,30 @@ export default function App() {
         </div>
       )}
 
-      <Presence show={updated !== null}>
+      {updating && !updating.hidden && !(updating.phase === "ready" && running) && (
+        <UpdateDialog
+          update={updating}
+          onClose={() => setUpdate((u) => (u?.phase === "failed" ? null : u && { ...u, hidden: true }))}
+        />
+      )}
+
+      {closing && (
+        <CloseDialog
+          sharing={share !== null}
+          running={running}
+          onTray={closeToTray}
+          onExit={() => invoke("exit_app")}
+          onCancel={() => setClosing(false)}
+        />
+      )}
+
+      <Presence show={updating?.phase === "ready" && (updating.hidden || running)}>
         <div className="flex h-10 shrink-0 animate-rise items-center gap-2 border-b border-line bg-card px-3">
-          <span>ByteTrim {updated} is installed.</span>
+          <span>ByteTrim {updating?.version} is installed.</span>
           <button className="btn ml-auto h-7" disabled={running} onClick={() => invoke("restart_app")}>
             Restart now
           </button>
-          <button className="btn h-7" onClick={() => setUpdated(null)}>
+          <button className="btn h-7" onClick={() => setUpdate(null)}>
             Later
           </button>
         </div>
