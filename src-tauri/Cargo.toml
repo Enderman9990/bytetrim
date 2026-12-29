@@ -2,9 +2,9 @@
 name = "bytetrim"
 version = "1.0.0"
 description = "Fast, lightweight desktop media compressor and privacy metadata wiper"
-authors = ["robloxguyscripts-jpg <228617713+robloxguyscripts-jpg@users.noreply.github.com>"]
+authors = ["Enderman9990 <228617713+Enderman9990@users.noreply.github.com>"]
 license = "MIT"
-repository = "https://github.com/robloxguyscripts-jpg/bytetrim"
+repository = "https://github.com/Enderman9990/bytetrim"
 edition = "2021"
 
 [lib]

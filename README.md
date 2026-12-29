@@ -8,9 +8,9 @@ ByteTrim is free and open source under the [MIT License](LICENSE).
 
 ![ByteTrim Demo](assets/bytetrim-demo.gif)
 
-[Watch or download the full 1080p 60 fps demo with sound](https://cdn.jsdelivr.net/gh/robloxguyscripts-jpg/bytetrim@main/assets/bytetrim-demo.mp4)
+[Watch or download the full 1080p 60 fps demo with sound](https://cdn.jsdelivr.net/gh/Enderman9990/bytetrim@main/assets/bytetrim-demo.mp4)
 
-[Download](https://github.com/robloxguyscripts-jpg/bytetrim/releases/latest) ·
+[Download](https://github.com/Enderman9990/bytetrim/releases/latest) ·
 [Features](#features) · [Install](#install) · [Documentation](#documentation) ·
 [Build from source](#build-from-source)
 
@@ -45,7 +45,7 @@ Originals are never changed: results get a `_trimmed` suffix.
 
 ## Install
 
-Download from [Releases](https://github.com/robloxguyscripts-jpg/bytetrim/releases/latest).
+Download from [Releases](https://github.com/Enderman9990/bytetrim/releases/latest).
 The builds are not code-signed, so your system may warn you the first time.
 
 ### Windows (x64)
@@ -213,8 +213,8 @@ Pushing a tag such as `v1.0.0` tests, builds and publishes all three platforms.
 ## Contributing
 
 Bug reports and pull requests are welcome through
-[GitHub Issues](https://github.com/robloxguyscripts-jpg/bytetrim/issues).
+[GitHub Issues](https://github.com/Enderman9990/bytetrim/issues).
 
 ## License
 
-[MIT](LICENSE). Copyright (c) 2026 robloxguyscripts-jpg.
+[MIT](LICENSE). Copyright (c) 2026 Enderman9990.

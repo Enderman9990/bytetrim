@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::install;
 
-const LATEST: &str = "https://api.github.com/repos/robloxguyscripts-jpg/bytetrim/releases/latest";
+const LATEST: &str = "https://api.github.com/repos/Enderman9990/bytetrim/releases/latest";
 
 /// What this copy of the app is, which decides how it gets replaced.
 #[derive(Debug, Clone, PartialEq)]
