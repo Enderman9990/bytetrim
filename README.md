@@ -1,7 +1,7 @@
 # ByteTrim
 
-A small, fast desktop app that shrinks media to a size you choose and removes
-private metadata. Built with Tauri 2, Rust, React and Tailwind CSS. Files are
+A small, fast desktop app that shrinks media to a size you choose, removes
+private metadata, converts between formats and does quick video edits. Built with Tauri 2, Rust, React and Tailwind CSS. Files are
 processed on your computer.
 
 ByteTrim is free and open source under the [MIT License](LICENSE).
@@ -22,24 +22,41 @@ ByteTrim is free and open source under the [MIT License](LICENSE).
 
 ## Features
 
+**Shrink**
+
 - **Exact target size** for video and audio: presets (9.5, 24, 48 MB) or any
   number. The result is measured, and re-encoded lower if it went over.
 - **Quality mode** (CRF 18-32), H.264 (CPU or GPU), H.265 and AV1, resolution
   (including automatic) and frame-rate caps, 2-pass encoding.
-- **Cut a clip**: keep only part of a video or audio file.
+- **PDF** compression: image DPI, quality and grayscale.
+- **5-second preview** for video and **before/after compare** for images.
+- **My presets**: save your settings under a name.
+
+**Edit and convert**
+
+- **Cut timeline**: pick the part to keep from a strip of thumbnails, or save it
+  as a GIF.
+- **Video tools**: remove the sound or save it as MP3; rotate, mirror, crop and
+  resize.
+- **Convert**: a second tab that turns video, audio and pictures into other
+  formats, including every format your FFmpeg can write.
+
+**Privacy and sharing**
+
 - **Metadata wiping**: EXIF, GPS, camera serials, XMP and container tags.
   *Strip only* does it without recompressing.
-- **PDF** compression: image DPI, quality and grayscale.
-- **Share links**: send results through a temporary Cloudflare tunnel, active only while ByteTrim is running.
-- **5-second preview**: see how a video will look, and roughly how big it will be, before encoding all of it.
-- **Right-click compress**: "Compress with ByteTrim" in your file manager, with a small popup or silently. On Windows 11 it is under "Show more options".
-- **Video tools**: remove or extract sound, make a GIF, rotate, crop and resize.
-- **Convert**: a second tab that turns video, audio and pictures into other formats using FFmpeg.
-- **Cut timeline**: pick the part to keep from a strip of thumbnails.
-- **Clipboard**: Ctrl+V adds copied files or a screenshot; copy results straight back.
-- **Image compare**: drag across one picture to see before and after.
-- **My presets**: save your settings under a name.
+- **Share links**: send results through a temporary Cloudflare tunnel, active
+  only while ByteTrim is running.
+
+**Everyday**
+
+- **Right-click compress**: "Compress with ByteTrim" in your file manager, with a
+  small popup or silently. On Windows 11 it is under "Show more options".
+- **Clipboard**: Ctrl+V adds copied files or a screenshot; copy results straight
+  back.
 - **Close to tray**: keep it running in the background so it reopens instantly.
+- **Drag out** a finished file into Discord, email or a folder.
+- **Size estimate** before encoding, with a warning when it will look bad.
 - **Auto-update** from GitHub Releases, verified by SHA-256.
 
 | Type | Input |
@@ -49,8 +66,12 @@ ByteTrim is free and open source under the [MIT License](LICENSE).
 | Image | png, jpg, webp, heic, heif, tiff, bmp |
 | Document | pdf |
 
+The table is what **Trim** accepts. **Convert** takes anything your FFmpeg can
+read.
+
 HEIC is read but not written; it is saved as JPEG unless you only strip it.
-Originals are never changed: results get a `_trimmed` suffix.
+Originals are never changed: results get a new name ending in `_trimmed`,
+`_converted`, `_edited`, `_muted`, `_audio` or `_clip`.
 
 ## Install
 
@@ -62,6 +83,12 @@ The builds are not code-signed, so your system may warn you the first time.
 Run `ByteTrim_<version>_x64-setup.exe`, or use the portable
 `bytetrim-windows-x64.exe` (needs the WebView2 runtime, included with
 Windows 10/11). If SmartScreen appears, choose **More info > Run anyway**.
+
+Or install it with winget (once the package has been accepted there):
+
+```powershell
+winget install Enderman9990.ByteTrim
+```
 
 ### macOS (Apple Silicon)
 
@@ -88,7 +115,10 @@ or `sudo apt install ./ByteTrim_<version>_amd64.deb`.
 2. Pick a size, or **Strip only**. **Custom** opens the detailed settings.
 3. Press **Trim Files**. Reveal a result in its folder, or **Share** them all.
 
-Shortcuts: `Ctrl/Cmd+O` adds files, `Ctrl/Cmd+Enter` trims.
+To change format instead, open the **Convert** tab, drop files, choose a format
+and press **Convert**. For quick edits, press the wrench on a video.
+
+Shortcuts: `Ctrl/Cmd+O` adds files, `Ctrl/Cmd+V` pastes, `Ctrl/Cmd+Enter` trims.
 
 ## Documentation
 
@@ -149,12 +179,20 @@ Press the scissors on a video or audio row and type where to start and stop
 (`90`, `1:30` or `1:02:03`). With **Strip only**, cuts land on the nearest
 keyframe.
 
+### Video tools and GIFs
+
+The wrench on a video row removes the sound, saves it as MP3, or saves a
+rotated, mirrored, cropped or resized copy. To make a GIF, open the timeline
+(press the scissors, then the film strip), choose a part of up to 60 seconds and
+press **Save as GIF**.
+
 ### Updates
 
 On launch ByteTrim asks GitHub for the latest release, downloads it, checks the
 SHA-256 GitHub publishes, replaces itself and offers a restart. The checksum
 detects a corrupted download; the builds are not signed. On Linux, the `.deb`
-install asks for your password.
+install asks for your password. If the window fails to draw, ByteTrim shows an
+error and still installs a newer release on its own.
 
 ### Network use
 

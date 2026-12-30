@@ -36,3 +36,16 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" \
             --title "ByteTrim $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+
+  # Opens a pull request on microsoft/winget-pkgs for the new version. It can only
+  # update a package that is already listed there.
+  winget:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: vedantmgoyal9/winget-releaser@main
+        with:
+          identifier: Enderman9990.ByteTrim
+          installers-regex: 'x64-setup\.exe$'
+          release-tag: ${{ github.ref_name }}
+          token: ${{ secrets.WINGET_TOKEN }}
