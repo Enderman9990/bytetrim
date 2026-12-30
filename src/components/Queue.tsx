@@ -10,13 +10,15 @@ import {
   FolderOpen,
   MapPin,
   Scissors,
+  Warning,
   Wrench,
   X,
 } from "@phosphor-icons/react";
 import { invoke } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useState } from "react";
-import { parseTime, type Item } from "../types";
+import { draggableFile } from "../drag";
+import { parseTime, type Estimate, type Item } from "../types";
 
 const ICONS = { video: FileVideo, audio: FileAudio, image: FileImage, pdf: FilePdf };
 
@@ -71,7 +73,7 @@ function ClipInput({ label, value, placeholder, onChange }: { label: string; val
   );
 }
 
-function Row({ item, index, locked, onRemove, onClip, onPreview, onTimeline, onTools }: { onTools: () => void; item: Item; index: number; locked: boolean; onRemove: () => void; onClip: (clip: Clip) => void; onPreview?: () => void; onTimeline: () => void }) {
+function Row({ estimate, item, index, locked, onRemove, onClip, onPreview, onTimeline, onTools }: { estimate?: Estimate; onTools: () => void; item: Item; index: number; locked: boolean; onRemove: () => void; onClip: (clip: Clip) => void; onPreview?: () => void; onTimeline: () => void }) {
   const [cutting, setCutting] = useState(item.clip !== undefined);
   const cuttable = item.info.kind === "video" || item.info.kind === "audio";
   const [leaving, setLeaving] = useState(false);
@@ -89,7 +91,7 @@ function Row({ item, index, locked, onRemove, onClip, onPreview, onTimeline, onT
       className={`${leaving ? "row-leaving" : ""} relative flex animate-rise items-center gap-3 border-b border-line px-3 py-2 transition-colors last:border-b-0 hover:bg-canvas`}
       style={{ animationDelay: `${Math.min(index, 10) * 35}ms` }}
     >
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line text-muted">
+      <span {...draggableFile(result?.outputPath)} className={`flex size-9 shrink-0 items-center justify-center rounded-lg border border-line text-muted ${result ? "cursor-grab" : ""}`}>
         {item.status === "done" ? (
           <CheckCircle size={20} weight="bold" className="animate-pop text-ink" />
         ) : (
@@ -97,7 +99,7 @@ function Row({ item, index, locked, onRemove, onClip, onPreview, onTimeline, onT
         )}
       </span>
       <div className="min-w-0 flex-1">
-        <div className="truncate font-medium" title={info.path}>
+        <div className={`truncate font-medium ${result ? "cursor-grab" : ""}`} title={info.path} {...draggableFile(result?.outputPath)}>
           {info.name}
         </div>
         <div className="flex min-w-0 items-center gap-2 overflow-hidden text-[11px] text-muted">
@@ -138,13 +140,24 @@ function Row({ item, index, locked, onRemove, onClip, onPreview, onTimeline, onT
 
       <div className="grid shrink-0 grid-cols-[76px_76px_60px] items-baseline gap-2 text-right font-mono text-xs tabular-nums">
         <span className="text-muted">{info.sizeLabel}</span>
-        <span className="font-semibold">{result?.outputSizeLabel ?? (item.status === "working" ? "" : "—")}</span>
+        {result || item.status === "working" || !estimate ? (
+          <span className="font-semibold">{result?.outputSizeLabel ?? (item.status === "working" ? "" : "—")}</span>
+        ) : (
+          <span className={`animate-fade whitespace-nowrap ${estimate.warning ? "text-accent" : "text-muted"}`} title={estimate.warning ?? "Estimated size"}>
+            {estimate.size}
+          </span>
+        )}
         <span className="font-semibold">
           {result
             ? `${savings >= 0 ? "−" : "+"}${Math.abs(savings).toFixed(1)}%`
             : item.status === "working"
               ? `${Math.floor(item.percent)}%`
-              : ""}
+              : estimate && (
+                  <span className={`flex items-center justify-end gap-0.5 text-[11px] font-normal whitespace-nowrap ${estimate.warning ? "text-accent" : "text-muted"}`} title={estimate.warning ?? "Estimated size"}>
+                    {estimate.warning && <Warning size={11} weight="bold" className="shrink-0" />}
+                    {estimate.detail === "already fits" ? "fits" : estimate.detail}
+                  </span>
+                )}
         </span>
       </div>
 
@@ -210,11 +223,11 @@ function Row({ item, index, locked, onRemove, onClip, onPreview, onTimeline, onT
   );
 }
 
-export function Queue(props: { items: Item[]; locked: boolean; onRemove: (id: string) => void; onClip: (id: string, clip: Clip) => void; onPreview?: (id: string) => void; onTimeline: (id: string) => void; onTools: (id: string) => void }) {
+export function Queue(props: { estimates: Record<string, Estimate>; items: Item[]; locked: boolean; onRemove: (id: string) => void; onClip: (id: string, clip: Clip) => void; onPreview?: (id: string) => void; onTimeline: (id: string) => void; onTools: (id: string) => void }) {
   return (
     <ul className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
       {props.items.map((item, index) => (
-        <Row key={item.id} item={item} index={index} locked={props.locked} onRemove={() => props.onRemove(item.id)} onClip={(clip) => props.onClip(item.id, clip)} onPreview={props.onPreview && (() => props.onPreview?.(item.id))} onTimeline={() => props.onTimeline(item.id)} onTools={() => props.onTools(item.id)} />
+        <Row key={item.id} estimate={props.estimates[item.id]} item={item} index={index} locked={props.locked} onRemove={() => props.onRemove(item.id)} onClip={(clip) => props.onClip(item.id, clip)} onPreview={props.onPreview && (() => props.onPreview?.(item.id))} onTimeline={() => props.onTimeline(item.id)} onTools={() => props.onTools(item.id)} />
       ))}
     </ul>
   );

@@ -44,22 +44,11 @@ fn exe_name(tool: &str) -> String {
 pub static MANAGED_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 fn search_dirs() -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| {
-            std::env::split_paths(&p)
-                .filter(|d| d.is_absolute())
-                .collect()
-        })
-        .unwrap_or_default();
-
-    dirs.extend(MANAGED_DIR.get().cloned());
-
-    // Next to the app, so a portable build can ship its own binaries.
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-    {
-        dirs.push(dir);
+    // The app's own download comes first. The folder the app runs from is not
+    // searched: for a portable copy that is often Downloads.
+    let mut dirs: Vec<PathBuf> = MANAGED_DIR.get().cloned().into_iter().collect();
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path).filter(|d| d.is_absolute()));
     }
 
     // GUI apps often start with a minimal PATH (notably on macOS).
@@ -75,7 +64,6 @@ fn search_dirs() -> Vec<PathBuf> {
             dirs.push(PathBuf::from(home).join(r"scoop\shims"));
         }
         dirs.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin"));
-        dirs.push(PathBuf::from(r"C:\ffmpeg\bin"));
     } else {
         dirs.extend(["/usr/bin", "/usr/local/bin", "/snap/bin"].map(PathBuf::from));
     }

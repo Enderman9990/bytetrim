@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState } from "react";
+import { draggableFile } from "../drag";
 import { useStored } from "../storage";
 
 interface Capabilities {
@@ -142,7 +143,7 @@ export function Convert(props: {
                 <li key={i.path} className="relative flex animate-rise items-center gap-3 border-b border-line px-3 py-2 last:border-b-0">
                   {i.status === "done" && <CheckCircle size={18} weight="bold" className="shrink-0 animate-pop" />}
                   {i.status === "failed" && <WarningCircle size={18} weight="bold" className="shrink-0 text-accent" />}
-                  <div className="min-w-0 flex-1">
+                  <div className={`min-w-0 flex-1 ${i.output ? "cursor-grab" : ""}`} {...draggableFile(i.output?.outputPath)}>
                     <div className="truncate font-medium" title={i.path}>{fileName(i.path)}</div>
                     <div className="truncate text-[11px] text-muted" title={i.error ?? i.output?.outputPath}>
                       {i.error ?? (i.output ? `${fileName(i.output.outputPath)} · ${i.output.sizeLabel}` : i.status === "working" ? `${Math.floor(i.percent)}%` : "Ready")}

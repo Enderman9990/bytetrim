@@ -563,7 +563,9 @@ fn update_is_offered_only_when_newer_and_verifiable() {
     let json = |tag: &str, digest: &str| {
         format!(
             r#"{{"tag_name":"{tag}","assets":[{{"name":"ByteTrim_amd64.deb",
-            "browser_download_url":"https://example.invalid/a.deb","digest":{digest}}}]}}"#
+            "browser_download_url":"https://example.invalid/a.deb","digest":{digest}}},
+            {{"name":"ByteTrim_amd64.deb.sig",
+            "browser_download_url":"https://example.invalid/a.sig"}}]}}"#
         )
     };
     let good = json("v1.10.0", r#""sha256:ab""#);
@@ -572,6 +574,9 @@ fn update_is_offered_only_when_newer_and_verifiable() {
         (release.version.as_str(), release.sha256.as_str()),
         ("1.10.0", "ab")
     );
+    assert_eq!(release.signed_name, "1.10.0__ByteTrim_amd64.deb");
+    let unsigned = good.replace("ByteTrim_amd64.deb.sig", "something-else");
+    assert!(update::parse(&unsigned, "1.9.3", &target).is_err());
     assert_eq!(update::parse(&good, "1.10.0", &target).unwrap(), None);
     assert_eq!(update::parse(&good, "2.0.0", &target).unwrap(), None);
     assert!(update::parse(&json("v2.0.0", "null"), "1.0.0", &target).is_err());
@@ -601,6 +606,8 @@ async fn update_replaces_the_app_only_when_the_checksum_matches() {
 
     let server = share::serve(vec![asset, archive]).await.unwrap();
     let release = |index: usize, sha256: String| update::Release {
+        signature: String::new(),
+        signed_name: String::new(),
         version: "9.9.9".into(),
         url: format!("{}{index}", server.url),
         sha256,
@@ -623,11 +630,14 @@ async fn update_replaces_the_app_only_when_the_checksum_matches() {
             ..good.clone()
         };
         let t = target.clone();
-        let result = tokio::task::spawn_blocking(move || update::apply(&bad, &t, &|_| {}));
+        let result =
+            tokio::task::spawn_blocking(move || update::apply(&bad, &t, &|_| {}, &|_, _| Ok(())));
         assert!(result.await.unwrap().unwrap_err().contains("checksum"));
         assert_eq!(fs::read_to_string(&installed).unwrap(), "old program");
 
-        let result = tokio::task::spawn_blocking(move || update::apply(&good, &target, &|_| {}));
+        let result = tokio::task::spawn_blocking(move || {
+            update::apply(&good, &target, &|_| {}, &|_, _| Ok(()))
+        });
         result.await.unwrap().unwrap();
         assert_eq!(fs::read(&installed).unwrap(), payload);
     }
@@ -1153,4 +1163,35 @@ fn installed_version_is_corrected_only_for_this_copy() {
 
     user.delete_subkey_all(&record).unwrap();
     assert!(!fix(r"C:\Apps\ByteTrim"));
+}
+
+#[test]
+fn downloaded_tools_are_checked_again_after_a_week() {
+    use crate::install::{stale, Tool};
+    let dir = workdir("stale");
+    let now = std::time::SystemTime::now();
+    let week = std::time::Duration::from_secs(7 * 24 * 60 * 60 + 60);
+    // Nothing of ours to replace.
+    assert!(!stale(Tool::Cloudflared, &dir, now));
+    let name = format!("cloudflared{}", std::env::consts::EXE_SUFFIX);
+    fs::write(dir.join(name), b"x").unwrap();
+    // A copy from before checks were recorded is due at once.
+    assert!(stale(Tool::Cloudflared, &dir, now));
+    fs::write(dir.join("cloudflared.source"), b"abc").unwrap();
+    assert!(!stale(Tool::Cloudflared, &dir, now));
+    assert!(stale(Tool::Cloudflared, &dir, now + week));
+}
+
+#[test]
+fn only_the_publishers_signature_is_accepted() {
+    let data = include_bytes!("../fixtures/test-update.bin");
+    let signature = include_str!("../fixtures/test-update.sig");
+    let key = include_str!("../fixtures/test-update.pub");
+    let name = "9.9.9__bytetrim-test.bin";
+    update::verify(data, signature, key, name).unwrap();
+    assert!(update::verify(b"tampered", signature, key, name).is_err());
+    // A genuine signature of an older version does not pass as a newer one.
+    assert!(update::verify(data, signature, key, "10.0.0__bytetrim-test.bin").is_err());
+    assert!(update::verify(data, signature, "", name).is_err());
+    assert!(update::verify(data, "nonsense", key, name).is_err());
 }

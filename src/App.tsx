@@ -21,12 +21,14 @@ import { ShareDialog } from "./components/ShareDialog";
 import { Queue } from "./components/Queue";
 import { Settings } from "./components/Settings";
 import { Switch } from "./components/Switch";
+import { dragOut } from "./drag";
 import { useWindowScale } from "./scale";
 import { useStored } from "./storage";
 import {
   DEFAULT_OPTIONS,
   EXTENSIONS,
   PRESETS,
+  type Estimate,
   type FfmpegStatus,
   type FileInfo,
   type Item,
@@ -279,6 +281,7 @@ export default function App() {
       );
     });
     const drop = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (dragOut.active) return;
       if (payload.type === "enter") setDragging(true);
       else if (payload.type === "leave") setDragging(false);
       else if (payload.type === "drop") {
@@ -369,6 +372,28 @@ export default function App() {
   }, []);
 
   const finished = items.filter((i) => i.result).length;
+
+  // What each waiting file will probably become, refreshed once settings settle.
+  const [estimates, setEstimates] = useState<Record<string, Estimate>>({});
+  const facts = JSON.stringify(
+    items
+      .filter((i) => !i.result && !i.info.error)
+      .map((i) => [i.id, { ...i.info, clipStart: parseTime(i.clip?.from ?? ""), clipEnd: parseTime(i.clip?.to ?? "") }]),
+  );
+  useEffect(() => {
+    let stale = false;
+    const timer = setTimeout(async () => {
+      const pairs: [string, object][] = JSON.parse(facts);
+      if (!pairs.length) return setEstimates({});
+      const found = await invoke<(Estimate | null)[]>("estimate_sizes", { files: pairs.map((p) => p[1]), options }).catch(() => null);
+      if (stale || !found) return;
+      setEstimates(Object.fromEntries(pairs.flatMap(([id], n) => (found[n] ? [[id, found[n]]] : []))));
+    }, 200);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [facts, options]);
   const validTarget = options.mode !== "target" || options.targetMb > 0;
 
   return (
@@ -566,6 +591,7 @@ export default function App() {
             </div>
             <Queue
               items={items}
+              estimates={estimates}
               locked={running}
               // Strip only never re-encodes, so there is nothing to compare.
               onPreview={

@@ -9,10 +9,18 @@ export interface FileInfo {
   width: number | null;
   height: number | null;
   duration: number | null;
+  fps: number | null;
+  hasAudio: boolean;
   pages: number | null;
   metadataTags: string[];
   hasGps: boolean;
   error: string | null;
+}
+
+export interface Estimate {
+  size: string;
+  detail: string;
+  warning: string | null;
 }
 
 export interface TrimResult {

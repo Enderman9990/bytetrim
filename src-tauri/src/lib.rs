@@ -2,6 +2,7 @@
 
 mod convert;
 mod edit;
+mod estimate;
 mod extras;
 mod ffmpeg;
 mod install;
@@ -309,6 +310,18 @@ async fn edit_video(
 }
 
 #[tauri::command]
+fn estimate_sizes(
+    files: Vec<estimate::Facts>,
+    options: TrimOptions,
+) -> Vec<Option<estimate::Estimate>> {
+    // Each file keeps its own cut, sent along with its facts.
+    files
+        .iter()
+        .map(|f| estimate::estimate(f, &options))
+        .collect()
+}
+
+#[tauri::command]
 fn notify(app: AppHandle, title: String, body: String) {
     // A missing notification service is not worth an error.
     let _ = app.notification().builder().title(title).body(body).show();
@@ -425,6 +438,15 @@ async fn install_tools(app: AppHandle, installing: State<'_, Installing>) -> Res
         if ffmpeg::find("cloudflared").is_none() {
             fetch(install::Tool::Cloudflared, "cloudflared")?;
         }
+        // Quietly, so that a slow or missing network never holds anything up.
+        let dir = dir.clone();
+        std::thread::spawn(move || {
+            for tool in [install::Tool::Ffmpeg, install::Tool::Cloudflared] {
+                if let Err(e) = install::refresh(tool, &dir) {
+                    eprintln!("Tool refresh skipped: {e}");
+                }
+            }
+        });
         Ok(())
     })
     .await
@@ -549,7 +571,7 @@ async fn newer_release(app: AppHandle) -> Result<Option<Updated>, String> {
             return Ok(None);
         };
         let _ = app.emit("update-found", &release.version);
-        update::apply(&release, &target, &|percent| {
+        let progress = |percent| {
             let _ = app.emit(
                 "tool-progress",
                 ToolProgress {
@@ -557,7 +579,8 @@ async fn newer_release(app: AppHandle) -> Result<Option<Updated>, String> {
                     percent,
                 },
             );
-        })?;
+        };
+        update::apply(&release, &target, &progress, &update::check_signature)?;
         Ok(Some(Updated {
             version: release.version,
         }))
@@ -635,6 +658,7 @@ pub fn run() {
                 quick_compress(app, files);
             }
         }))
+        .plugin(tauri_plugin_drag::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -747,6 +771,7 @@ pub fn run() {
             convert_capabilities,
             convert_file,
             edit_video,
+            estimate_sizes,
             expand_files,
             ui_ready,
             ui_broken,

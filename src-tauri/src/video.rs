@@ -83,7 +83,7 @@ pub fn scaled_size(width: u32, height: u32, cap: Option<u32>) -> (u32, u32) {
 }
 
 /// Below roughly this many bits per pixel, H.264 turns visibly blocky.
-const SHARP_BITS_PER_PIXEL: f64 = 0.05;
+pub const SHARP_BITS_PER_PIXEL: f64 = 0.05;
 
 /// The largest standard size that still looks sharp at `kbps`.
 pub fn auto_cap(width: u32, height: u32, fps: f64, kbps: u32) -> Option<u32> {

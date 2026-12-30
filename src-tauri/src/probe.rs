@@ -13,7 +13,7 @@ use crate::ffmpeg::{self, Tools};
 
 const MAX_FILES: usize = 500;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Video,
@@ -53,6 +53,8 @@ pub struct FileInfo {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub duration: Option<f64>,
+    pub fps: Option<f64>,
+    pub has_audio: bool,
     pub pages: Option<usize>,
     pub metadata_tags: Vec<String>,
     pub has_gps: bool,
@@ -134,6 +136,8 @@ pub async fn inspect(path: &Path, tools: Result<&Tools, &String>) -> FileInfo {
         width: None,
         height: None,
         duration: None,
+        fps: None,
+        has_audio: false,
         pages: None,
         metadata_tags: Vec::new(),
         has_gps: false,
@@ -151,7 +155,9 @@ pub async fn inspect(path: &Path, tools: Result<&Tools, &String>) -> FileInfo {
             if let Some(v) = media.video {
                 info.width = Some(v.width);
                 info.height = Some(v.height);
+                info.fps = Some(v.fps);
             }
+            info.has_audio = media.has_audio;
             info.has_gps = media.has_gps;
             info.metadata_tags = media.tags;
         }),

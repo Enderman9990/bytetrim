@@ -4,6 +4,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 use ureq::ResponseExt;
@@ -114,7 +115,7 @@ fn exe(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
 
-fn ffmpeg(dir: &Path, progress: &dyn Fn(f64)) -> Result<(), String> {
+fn ffmpeg(dir: &Path, progress: &dyn Fn(f64)) -> Result<String, String> {
     let download: PathBuf = dir.join("ffmpeg.download");
     let checksum = |url: &str| -> Result<String, String> {
         let body = text(&format!("{url}.sha256"))?;
@@ -123,8 +124,10 @@ fn ffmpeg(dir: &Path, progress: &dyn Fn(f64)) -> Result<(), String> {
             .map(str::to_string)
             .ok_or_else(|| "Missing checksum".into())
     };
+    let mut fetched = String::new();
     if cfg!(windows) {
-        fetch(GYAN, &checksum(GYAN)?, &download, progress)?;
+        fetched = checksum(GYAN)?;
+        fetch(GYAN, &fetched, &download, progress)?;
         unzip(&download, dir, &[exe("ffmpeg"), exe("ffprobe")])?;
     } else {
         // Apple Silicon is only published as snapshot builds.
@@ -138,17 +141,20 @@ fn ffmpeg(dir: &Path, progress: &dyn Fn(f64)) -> Result<(), String> {
             let url = get(&format!("{RIEDL}/{channel}/{name}.zip"))?
                 .get_uri()
                 .to_string();
-            fetch(&url, &checksum(&url)?, &download, &|p| {
+            let sha = checksum(&url)?;
+            fetch(&url, &sha, &download, &|p| {
                 progress(i as f64 * 50.0 + p / 2.0)
             })?;
+            fetched.push_str(&sha);
             unzip(&download, dir, &[exe(name)])?;
         }
     }
     let _ = fs::remove_file(download);
-    Ok(())
+    Ok(fetched)
 }
 
-fn cloudflared(dir: &Path, progress: &dyn Fn(f64)) -> Result<(), String> {
+/// The download for this system and its published SHA-256.
+fn cloudflared_latest() -> Result<(&'static str, String, String), String> {
     let asset = if cfg!(windows) {
         "cloudflared-windows-amd64.exe"
     } else if cfg!(target_os = "macos") {
@@ -169,9 +175,13 @@ fn cloudflared(dir: &Path, progress: &dyn Fn(f64)) -> Result<(), String> {
         .as_str()
         .and_then(|d| d.strip_prefix("sha256:"))
         .ok_or("Missing checksum")?;
+    Ok((asset, url.to_string(), digest.to_string()))
+}
 
+fn cloudflared(dir: &Path, progress: &dyn Fn(f64)) -> Result<String, String> {
+    let (asset, url, digest) = cloudflared_latest()?;
     let download = dir.join("cloudflared.download");
-    fetch(url, digest, &download, progress)?;
+    fetch(&url, &digest, &download, progress)?;
     let file = File::open(&download).map_err(|e| e.to_string())?;
     if asset.ends_with(".tgz") {
         let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
@@ -186,13 +196,83 @@ fn cloudflared(dir: &Path, progress: &dyn Fn(f64)) -> Result<(), String> {
         install(&mut { file }, dir, &exe("cloudflared"))?;
     }
     let _ = fs::remove_file(download);
-    Ok(())
+    Ok(digest)
+}
+
+/// How long a downloaded tool is trusted before asking for a newer one.
+const CHECK_EVERY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Holds the checksum of what was downloaded; its age is the last check.
+fn marker(tool: Tool, dir: &Path) -> PathBuf {
+    dir.join(match tool {
+        Tool::Ffmpeg => "ffmpeg.source",
+        Tool::Cloudflared => "cloudflared.source",
+    })
 }
 
 pub fn download(tool: Tool, dir: &Path, progress: &dyn Fn(f64)) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    match tool {
-        Tool::Ffmpeg => ffmpeg(dir, progress),
-        Tool::Cloudflared => cloudflared(dir, progress),
+    let fetched = match tool {
+        Tool::Ffmpeg => ffmpeg(dir, progress)?,
+        Tool::Cloudflared => cloudflared(dir, progress)?,
+    };
+    fs::write(marker(tool, dir), fetched).map_err(|e| e.to_string())
+}
+
+/// Whether the app's own copy of a tool is due for a check.
+pub fn stale(tool: Tool, dir: &Path, now: SystemTime) -> bool {
+    let name = match tool {
+        Tool::Ffmpeg => "ffmpeg",
+        Tool::Cloudflared => "cloudflared",
+    };
+    if !dir.join(exe(name)).is_file() {
+        return false;
     }
+    let checked = fs::metadata(marker(tool, dir)).and_then(|m| m.modified());
+    checked.map_or(true, |at| {
+        now.duration_since(at).is_ok_and(|age| age >= CHECK_EVERY)
+    })
+}
+
+/// The checksum the publisher lists today.
+fn published(tool: Tool) -> Result<String, String> {
+    let checksum = |url: &str| -> Result<String, String> {
+        let body = text(&format!("{url}.sha256"))?;
+        body.split_whitespace()
+            .next()
+            .map(str::to_string)
+            .ok_or_else(|| "Missing checksum".into())
+    };
+    match tool {
+        Tool::Cloudflared => Ok(cloudflared_latest()?.2),
+        Tool::Ffmpeg if cfg!(windows) => checksum(GYAN),
+        Tool::Ffmpeg => {
+            let channel = if cfg!(target_os = "macos") {
+                "macos/arm64/snapshot"
+            } else {
+                "linux/amd64/release"
+            };
+            let mut all = String::new();
+            for name in ["ffmpeg", "ffprobe"] {
+                let url = get(&format!("{RIEDL}/{channel}/{name}.zip"))?;
+                all.push_str(&checksum(&url.get_uri().to_string())?);
+            }
+            Ok(all)
+        }
+    }
+}
+
+/// Replace an outdated copy of a tool the app downloaded earlier. A program that
+/// is running cannot be replaced on Windows; the next launch tries again.
+pub fn refresh(tool: Tool, dir: &Path) -> Result<(), String> {
+    if !stale(tool, dir, SystemTime::now()) {
+        return Ok(());
+    }
+    let latest = published(tool)?;
+    let have = fs::read_to_string(marker(tool, dir)).unwrap_or_default();
+    if have.eq_ignore_ascii_case(&latest) {
+        // Rewriting moves the date of the last check forward.
+        return fs::write(marker(tool, dir), have).map_err(|e| e.to_string());
+    }
+    download(tool, dir, &|_| {})
 }

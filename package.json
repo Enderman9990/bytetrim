@@ -1,6 +1,6 @@
 {
   "name": "bytetrim",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "private": true,
   "description": "Fast, lightweight desktop media compressor and privacy metadata wiper",
   "author": "Enderman9990",
@@ -12,6 +12,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@crabnebula/tauri-plugin-drag": "^2.1.0",
     "@fontsource-variable/geist": "^6.0.1",
     "@fontsource-variable/geist-mono": "^6.0.1",
     "@fontsource-variable/space-grotesk": "^6.0.1",
