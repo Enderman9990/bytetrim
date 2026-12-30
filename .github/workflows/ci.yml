@@ -1,13 +1,18 @@
 name: CI
 
+# Not on pushes to main: a release pushes main and its tag together, and the
+# Release workflow already builds that commit on all three systems.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer run for the same branch replaces the old one. Tag runs are left alone.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build:

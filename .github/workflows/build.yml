@@ -10,7 +10,7 @@ jobs:
   build:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -18,7 +18,7 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             exe: .exe
-          - os: macos-15
+          - os: macos-latest
             target: aarch64-apple-darwin
             exe: ""
           - os: ubuntu-22.04
