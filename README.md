@@ -56,6 +56,7 @@ ByteTrim is free and open source under the [MIT License](LICENSE).
   back.
 - **Close to tray**: keep it running in the background so it reopens instantly.
 - **Drag out** a finished file into Discord, email or a folder.
+- **Recent results**: find the last files you made, even after restarting.
 - **Size estimate** before encoding, with a warning when it will look bad.
 - **Auto-update** from GitHub Releases, verified by SHA-256.
 

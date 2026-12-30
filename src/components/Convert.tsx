@@ -5,6 +5,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState } from "react";
 import { draggableFile } from "../drag";
+import { remember } from "../recent";
 import { useStored } from "../storage";
 
 interface Capabilities {
@@ -77,6 +78,7 @@ export function Convert(props: {
           customPath,
         });
         patch(item.path, { status: "done", percent: 100, output });
+        remember(output.outputPath, output.sizeLabel);
       } catch (e) {
         const message = String(e);
         patch(item.path, message === "Cancelled" ? { status: "ready" } : { status: "failed", error: message });

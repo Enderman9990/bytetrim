@@ -6,7 +6,7 @@ import { VideoTools } from "./components/VideoTools";
 import { PreviewDialog } from "./components/PreviewDialog";
 import { CloseDialog } from "./components/CloseDialog";
 import { UpdateDialog, type Update } from "./components/UpdateDialog";
-import { ArrowsLeftRight, Copy, GearSix, FolderSimple, PencilSimple, Question, Scissors, ShareNetwork, FilePlus, FolderPlus, Moon, SlidersHorizontal, Sun, Trash, X } from "@phosphor-icons/react";
+import { ArrowsLeftRight, ClockCounterClockwise, Copy, GearSix, FolderSimple, PencilSimple, Question, Scissors, ShareNetwork, FilePlus, FolderPlus, Moon, SlidersHorizontal, Sun, Trash, X } from "@phosphor-icons/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -20,6 +20,8 @@ import { Tutorial } from "./components/Tutorial";
 import { ShareDialog } from "./components/ShareDialog";
 import { Queue } from "./components/Queue";
 import { Settings } from "./components/Settings";
+import { RecentDialog } from "./components/RecentDialog";
+import { remember } from "./recent";
 import { Switch } from "./components/Switch";
 import { dragOut } from "./drag";
 import { useWindowScale } from "./scale";
@@ -76,6 +78,7 @@ export default function App() {
   const [contextMenu, setContextMenu] = useStored("bytetrim.contextMenu", true);
   const [silent, setSilent] = useStored("bytetrim.silent", false);
   const [timeline, setTimeline] = useState<Item | null>(null);
+  const [recent, setRecent] = useState(false);
   const started = useRef(0);
   const [tools, setTools] = useState<Item | null>(null);
   // Effects only run if the screen drew, so this tells the backend it did.
@@ -331,6 +334,7 @@ export default function App() {
           customPath: ffmpegPath,
         });
         update(item.id, { status: "done", percent: 100, result });
+        remember(result.outputPath, result.outputSizeLabel);
       } catch (e) {
         const message = String(e);
         update(item.id, message === "Cancelled" ? { status: "ready" } : { status: "failed", error: message });
@@ -441,6 +445,9 @@ export default function App() {
             aria-hidden
           />
           {status === null ? "FFmpeg…" : status.found ? "FFmpeg ready" : "FFmpeg missing"}
+        </button>
+        <button className="icon-btn" aria-label="Recent results" title="Recent results" onClick={() => setRecent(true)}>
+          <ClockCounterClockwise size={16} />
         </button>
         <button className="icon-btn" aria-label="Settings and right-click menu" title="Settings" onClick={() => setSettings(true)}>
           <GearSix size={16} />
@@ -720,6 +727,9 @@ export default function App() {
         <Tutorial onClose={() => setSeenTutorial(true)} />
       </Presence>
 
+      <Presence show={recent}>
+        <RecentDialog onClose={() => setRecent(false)} />
+      </Presence>
       <Presence show={settings}>
         <Settings
           status={status}

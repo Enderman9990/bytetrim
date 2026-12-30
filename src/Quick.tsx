@@ -1,4 +1,5 @@
 // The small window "Compress with ByteTrim" opens from the file manager.
+import { remember } from "./recent";
 import { ArrowSquareOut, CheckCircle, FolderOpen, Scissors, WarningCircle, X } from "@phosphor-icons/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -61,6 +62,7 @@ export default function Quick() {
         try {
           const result = await invoke<TrimResult>("trim_file", { id: job.id, path: job.info.path, options, customPath });
           patch(job.id, { result, percent: 100 });
+          remember(result.outputPath, result.outputSizeLabel);
         } catch (e) {
           patch(job.id, { error: String(e) });
         }

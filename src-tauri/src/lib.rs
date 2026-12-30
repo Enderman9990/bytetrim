@@ -268,6 +268,12 @@ async fn convert_file(
     })
 }
 
+/// Which of these files are still there, for the recent results list.
+#[tauri::command]
+async fn existing(paths: Vec<PathBuf>) -> Vec<bool> {
+    paths.iter().map(|p| p.is_file()).collect()
+}
+
 #[tauri::command]
 async fn expand_files(paths: Vec<String>) -> Result<Vec<String>, String> {
     let files = tauri::async_runtime::spawn_blocking(move || probe::expand(&paths))
@@ -753,6 +759,7 @@ pub fn run() {
             ffmpeg_status,
             inspect_files,
             trim_file,
+            existing,
             cancel_job,
             preview_file,
             preview_video,

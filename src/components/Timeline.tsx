@@ -1,5 +1,6 @@
 import { Check, FolderOpen, Gif, Scissors, X } from "@phosphor-icons/react";
 import { invoke } from "@tauri-apps/api/core";
+import { remember } from "../recent";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState } from "react";
 import { parseTime, type Item, type Options } from "../types";
@@ -39,13 +40,14 @@ export function Timeline(props: {
     setGif(null);
     setError(null);
     try {
-      const saved = await invoke<{ outputPath: string }>("edit_video", {
+      const saved = await invoke<{ outputPath: string; sizeLabel: string }>("edit_video", {
         id: job.current,
         path: item.info.path,
         options: { tool: "gif", clipStart: from, clipEnd: to, stripMetadata: props.options.stripMetadata, outputDir: props.options.outputDir },
         customPath,
       });
       setGif(saved.outputPath);
+      remember(saved.outputPath, saved.sizeLabel);
     } catch (e) {
       if (String(e) !== "Cancelled") setError(String(e));
     }

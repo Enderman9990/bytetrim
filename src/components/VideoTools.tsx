@@ -1,5 +1,6 @@
 import { ArrowClockwise, FlipHorizontal, FolderOpen, MusicNote, SpeakerSlash, Wrench, X } from "@phosphor-icons/react";
 import { invoke } from "@tauri-apps/api/core";
+import { remember } from "../recent";
 import { listen } from "@tauri-apps/api/event";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState } from "react";
@@ -41,24 +42,24 @@ export function VideoTools(props: { item: Item; options: Options; customPath: st
     setSaved(null);
     setError(null);
     try {
-      setSaved(
-        await invoke<Saved>("edit_video", {
-          id: job.current,
-          path: item.info.path,
-          options: {
-            tool,
-            rotate,
-            flip,
-            crop,
-            size: size || null,
-            clipStart: parseTime(item.clip?.from ?? ""),
-            clipEnd: parseTime(item.clip?.to ?? ""),
-            stripMetadata: options.stripMetadata,
-            outputDir: options.outputDir,
-          },
-          customPath,
-        }),
-      );
+      const made = await invoke<Saved>("edit_video", {
+        id: job.current,
+        path: item.info.path,
+        options: {
+          tool,
+          rotate,
+          flip,
+          crop,
+          size: size || null,
+          clipStart: parseTime(item.clip?.from ?? ""),
+          clipEnd: parseTime(item.clip?.to ?? ""),
+          stripMetadata: options.stripMetadata,
+          outputDir: options.outputDir,
+        },
+        customPath,
+      });
+      setSaved(made);
+      remember(made.outputPath, made.sizeLabel);
     } catch (e) {
       if (String(e) !== "Cancelled") setError(String(e));
     }

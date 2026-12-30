@@ -14,13 +14,13 @@ export async function restoreSettings() {
   }
 }
 
-function saveSettings() {
+export function saveSettings(delay = 250) {
   clearTimeout(timer);
   // Sliders change many times a second; write once they settle.
   timer = setTimeout(() => {
     const entries = Object.entries(localStorage).filter(([key]) => key.startsWith(PREFIX));
     invoke("save_settings", { json: JSON.stringify(Object.fromEntries(entries)) }).catch(console.warn);
-  }, 250);
+  }, delay);
 }
 
 /** Persisted state; unknown or corrupt values fall back. */

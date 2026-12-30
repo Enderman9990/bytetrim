@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.8
+
+- Recent results: the last files ByteTrim made, ready to drag out, copy or show in their folder.
+
 ## 1.0.7
 
 - Drag a finished file straight into another app.
