@@ -4,5 +4,3 @@
 *.png binary
 *.ico binary
 *.icns binary
-# Signed byte for byte.
-src-tauri/fixtures/** -text

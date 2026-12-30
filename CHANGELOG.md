@@ -4,7 +4,6 @@
 
 - Drag a finished file straight into another app.
 - See the likely size and resolution of each video or audio file before encoding, with a warning when it will look bad.
-- Updates must now carry the publisher's signature.
 - ByteTrim no longer runs an ffmpeg or cloudflared that merely sits next to it, and uses its own downloaded copy first.
 - Its own copies of FFmpeg and cloudflared are now kept up to date.
 

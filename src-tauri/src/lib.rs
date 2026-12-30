@@ -580,7 +580,7 @@ async fn newer_release(app: AppHandle) -> Result<Option<Updated>, String> {
                 },
             );
         };
-        update::apply(&release, &target, &progress, &update::check_signature)?;
+        update::apply(&release, &target, &progress)?;
         Ok(Some(Updated {
             version: release.version,
         }))

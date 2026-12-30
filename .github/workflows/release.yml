@@ -11,7 +11,7 @@ jobs:
   build:
     uses: ./.github/workflows/build.yml
 
-  # Runs only once every platform has passed, so no release is partial.
+  # Publishes only once every platform has passed, so no release is partial.
   publish:
     needs: build
     runs-on: ubuntu-latest
@@ -26,19 +26,13 @@ jobs:
           awk -v want="## ${GITHUB_REF_NAME#v}" '$0 == want {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
           grep -q . notes.md
 
-      # Without the public key, no app could ever accept another update.
-      - name: Require the update key
-        run: test -s src-tauri/update-key.pub
-
       - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
-
-      # A draft: scripts/sign-release.ps1 signs it and makes it public.
-      - name: Draft the release
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" \
-            --title "ByteTrim $GITHUB_REF_NAME" --notes-file notes.md --verify-tag --draft
+            --title "ByteTrim $GITHUB_REF_NAME" --notes-file notes.md --verify-tag

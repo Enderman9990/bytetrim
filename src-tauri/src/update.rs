@@ -1,17 +1,10 @@
 //! Self-update from GitHub Releases: download, check the SHA-256 GitHub
-//! publishes and the publisher's own signature, then swap the program in place.
+//! publishes for the asset, then swap the program in place.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use base64::{engine::general_purpose::STANDARD, Engine};
-use minisign_verify::{PublicKey, Signature};
-
 use crate::install;
-
-/// The public half of the publisher's signing key. The private half stays off
-/// GitHub, so taking over the account is not enough to push an update.
-const PUBLIC_KEY: &str = include_str!("../update-key.pub");
 
 const LATEST: &str = "https://api.github.com/repos/Enderman9990/bytetrim/releases/latest";
 
@@ -31,9 +24,6 @@ pub struct Release {
     pub version: String,
     pub url: String,
     pub sha256: String,
-    /// Where the download's signature is, and the name it must have signed.
-    pub signature: String,
-    pub signed_name: String,
 }
 
 /// `v1.2.3` to a comparable tuple.
@@ -68,18 +58,8 @@ pub fn parse(json: &str, current: &str, target: &Target) -> Result<Option<Releas
         })
         .ok_or("The new release has no download for this system")?;
     let field = |key: &str| asset[key].as_str().map(str::to_string);
-    let name = asset["name"].as_str().unwrap_or("");
-    let signature = release["assets"]
-        .as_array()
-        .and_then(|list| list.iter().find(|a| a["name"] == format!("{name}.sig")))
-        .and_then(|a| a["browser_download_url"].as_str())
-        .ok_or("The new release is not signed")?
-        .to_string();
-    let version = tag.trim_start_matches('v').to_string();
     Ok(Some(Release {
-        signature,
-        signed_name: format!("{version}__{name}"),
-        version,
+        version: tag.trim_start_matches('v').to_string(),
         url: field("browser_download_url").ok_or("Missing download link")?,
         // Never install something we cannot verify.
         sha256: field("digest")
@@ -100,43 +80,6 @@ pub fn check(current: &str, target: &Target) -> Result<Option<Release>, String> 
         .read_to_string()
         .map_err(|e| e.to_string())?;
     parse(&json, current, target)
-}
-
-/// Both `signature` and `key` are in the base64 form `tauri signer` writes.
-pub fn verify(data: &[u8], signature: &str, key: &str, name: &str) -> Result<(), String> {
-    let text = |encoded: &str| {
-        STANDARD
-            .decode(encoded.trim())
-            .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-    };
-    let key = text(key)
-        .and_then(|k| PublicKey::decode(&k).ok())
-        .ok_or("This build has no update key")?;
-    let signature = text(signature)
-        .and_then(|s| Signature::decode(&s).ok())
-        .ok_or("The update's signature cannot be read")?;
-    key.verify(data, &signature, false)
-        .map_err(|_| "The update is not signed by the publisher")?;
-    // Signed along with the file: an older, genuine build cannot be passed off.
-    if !signature
-        .trusted_comment()
-        .ends_with(&format!("file:{name}"))
-    {
-        return Err("The signature belongs to a different download".into());
-    }
-    Ok(())
-}
-
-/// Check a downloaded file against the release's signature.
-pub fn check_signature(release: &Release, file: &Path) -> Result<(), String> {
-    let signature = ureq::get(&release.signature)
-        .header("User-Agent", "ByteTrim")
-        .call()
-        .and_then(|mut r| r.body_mut().read_to_string())
-        .map_err(|e| format!("Could not fetch the signature: {e}"))?;
-    let data = fs::read(file).map_err(|e| e.to_string())?;
-    verify(&data, &signature, PUBLIC_KEY, &release.signed_name)
 }
 
 pub fn current_target() -> Option<Target> {
@@ -208,17 +151,11 @@ pub fn cleanup() {
 }
 
 /// Download, verify and install. Nothing changes unless every step succeeds.
-pub fn apply(
-    release: &Release,
-    target: &Target,
-    progress: &dyn Fn(f64),
-    trusted: &dyn Fn(&Release, &Path) -> Result<(), String>,
-) -> Result<(), String> {
+pub fn apply(release: &Release, target: &Target, progress: &dyn Fn(f64)) -> Result<(), String> {
     match target {
         Target::File(path) => {
             let new = sibling(path, ".new");
             install::fetch(&release.url, &release.sha256, &new, progress)?;
-            trusted(release, &new).inspect_err(|_| remove(&new))?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -235,7 +172,6 @@ pub fn apply(
             let result = (|| {
                 let archive = staging.join("update.tar.gz");
                 install::fetch(&release.url, &release.sha256, &archive, progress)?;
-                trusted(release, &archive)?;
                 let file = fs::File::open(&archive).map_err(|e| e.to_string())?;
                 tar::Archive::new(flate2::read::GzDecoder::new(file))
                     .unpack(&staging)
@@ -256,7 +192,6 @@ pub fn apply(
             let result = (|| {
                 let package = dir.join("bytetrim.deb");
                 install::fetch(&release.url, &release.sha256, &package, progress)?;
-                trusted(release, &package)?;
                 // The desktop shows its own password prompt.
                 let status = std::process::Command::new("pkexec")
                     .args(["dpkg", "-i"])
