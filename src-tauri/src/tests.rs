@@ -1130,3 +1130,27 @@ async fn quick_video_tools_work() {
     let nothing = process(&tools, &source, &options(Tool::Transform), &cancel, &quiet).await;
     assert!(nothing.is_err());
 }
+
+#[cfg(windows)]
+#[test]
+fn installed_version_is_corrected_only_for_this_copy() {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let record = format!(r"Software\ByteTrimTest-{}", std::process::id());
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    let (key, _) = user.create_subkey(&record).unwrap();
+    key.set_value("InstallLocation", &"\"C:\\Apps\\ByteTrim\"")
+        .unwrap();
+    key.set_value("DisplayVersion", &"1.0.0").unwrap();
+    let version = || key.get_value::<String, _>("DisplayVersion").unwrap();
+    let fix =
+        |folder: &str| crate::installed::correct(&record, Path::new(folder), "1.0.6").unwrap();
+
+    assert!(!fix(r"C:\Users\me\Downloads"));
+    assert_eq!(version(), "1.0.0");
+    assert!(fix(r"c:\apps\bytetrim"));
+    assert_eq!(version(), "1.0.6");
+    assert!(!fix(r"C:\Apps\ByteTrim"));
+
+    user.delete_subkey_all(&record).unwrap();
+    assert!(!fix(r"C:\Apps\ByteTrim"));
+}

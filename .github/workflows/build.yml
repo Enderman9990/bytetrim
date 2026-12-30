@@ -101,6 +101,26 @@ jobs:
             fi
           done
 
+      # Installs for real, makes the recorded version stale, and starts the app.
+      - name: Test the installed version record
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $setup = Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ByteTrim'
+          $record = Get-ItemProperty $key
+          $expected = $record.DisplayVersion
+          $folder = $record.InstallLocation.Trim('"')
+          Set-ItemProperty $key DisplayVersion '0.0.1'
+          $env:BYTETRIM_SMOKE_UI = '1'
+          $app = Start-Process (Join-Path $folder 'bytetrim.exe') -Wait -PassThru
+          if ($app.ExitCode -ne 0) { throw "The installed app exited with $($app.ExitCode)" }
+          $now = (Get-ItemProperty $key).DisplayVersion
+          if ($now -ne $expected) { throw "Version record is $now, expected $expected" }
+          "Version record corrected to $now"
+
       # The updater looks for these exact names (src-tauri/src/update.rs).
       - name: Collect downloads
         shell: bash

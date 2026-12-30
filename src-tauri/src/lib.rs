@@ -5,6 +5,8 @@ mod edit;
 mod extras;
 mod ffmpeg;
 mod install;
+#[cfg(windows)]
+mod installed;
 mod integrate;
 mod job;
 mod options;
@@ -684,6 +686,14 @@ pub fn run() {
             if let Ok(dir) = app.path().app_local_data_dir() {
                 let _ = ffmpeg::MANAGED_DIR.set(dir.join("bin"));
                 update::cleanup();
+                #[cfg(windows)]
+                if let (false, Ok(exe)) = (cfg!(debug_assertions), std::env::current_exe()) {
+                    if let Some(folder) = exe.parent() {
+                        let version = app.package_info().version.to_string();
+                        // Cosmetic: never stop the app from starting over it.
+                        let _ = installed::correct(installed::RECORD, folder, &version);
+                    }
+                }
                 let checking = std::env::var_os("BYTETRIM_SMOKE_UI").is_some();
                 if let (false, Ok(desktop)) =
                     (cfg!(debug_assertions) || checking, app.path().desktop_dir())

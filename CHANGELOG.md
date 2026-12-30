@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.6
+
+- Fixed: on Windows, an installed copy that updated itself still showed its old version in "Installed apps" and to winget.
+
 ## 1.0.5
 
 - Video tools on each video: remove the sound, save it as MP3, or rotate, mirror, crop and resize.
