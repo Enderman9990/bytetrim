@@ -271,3 +271,56 @@ Bug reports and pull requests are welcome through
 ## License
 
 [MIT](LICENSE). Copyright (c) 2026 Enderman9990.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org).
+
+**Status:** not yet approved. Releases are currently unsigned.
+
+### Team roles
+
+| Role | Members |
+| --- | --- |
+| Committers and reviewers | [Enderman9990](https://github.com/Enderman9990) |
+| Approvers | [Enderman9990](https://github.com/Enderman9990) |
+
+Changes from anyone else are reviewed before they are merged. Signed builds are
+made from this repository by GitHub Actions, and each signing request is approved
+by hand.
+
+### Privacy
+
+ByteTrim processes your files on your computer and has no accounts, analytics or
+telemetry. It connects to other systems only:
+
+- on launch, to ask [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
+  for a newer release, which it then downloads;
+- to download FFmpeg (from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) or
+  [martin-riedl.de](https://ffmpeg.martin-riedl.de/)) and cloudflared (from
+  GitHub) when they are missing, and to keep those copies up to date;
+- when you share files, through a
+  [Cloudflare](https://www.cloudflare.com/privacypolicy/) tunnel, so that people
+  with the link can download them.
+
+As with any connection, those services see your IP address.
+
+### Changes to your system
+
+ByteTrim creates a desktop shortcut once, and adds "Compress with ByteTrim" to
+the right-click menu for your user account. You can turn the menu entry off in
+**Settings**.
+
+### Uninstall
+
+First turn off the right-click menu in **Settings**, then:
+
+- **Windows:** uninstall ByteTrim from **Settings > Apps**, or delete the
+  portable `.exe`.
+- **macOS:** move ByteTrim to the Trash.
+- **Linux:** delete the AppImage, or remove the package with your package manager.
+
+Delete the desktop shortcut if it remains. Downloaded tools and settings are in
+folders named `io.github.enderman9990.bytetrim` in your user's application data folders.
+
