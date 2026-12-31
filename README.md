@@ -104,6 +104,10 @@ Intel Macs are not supported.
 
 ### Linux (x86_64)
 
+ByteTrim is listed in the
+[AppImage catalog](https://appimage.github.io/ByteTrim/). Download the AppImage
+from there or from Releases, then run:
+
 ```sh
 chmod +x bytetrim-linux-x86_64.AppImage && ./bytetrim-linux-x86_64.AppImage
 ```
