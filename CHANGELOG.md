@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.11.0
+
+- The size presets and your own MB limit now apply to pictures and PDFs too, not only video and audio.
+- PDF tools: keep, reorder or delete pages, split a file, or join several. Deleted pages are removed from the new file.
+- "What's hidden in this file": click the GPS, EXIF or META label to see the details a file carries, and check that the cleaned copy no longer has them.
+
 ## 1.0.9
 
 - Share links now expire: after 1 day unless you pick 1 hour or "until ByteTrim closes".

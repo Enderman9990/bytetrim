@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "bytetrim"
-version = "1.0.9"
+version = "1.11.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",

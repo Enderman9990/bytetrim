@@ -18,7 +18,7 @@ pub struct PdfInfo {
     pub tags: Vec<String>,
 }
 
-fn load(path: &Path) -> Result<Document, String> {
+pub(crate) fn load(path: &Path) -> Result<Document, String> {
     let doc = Document::load(path).map_err(|e| format!("Cannot read this PDF: {e}"))?;
     if doc.is_encrypted() || doc.was_encrypted() {
         return Err("Password-protected PDFs are not supported".into());
@@ -59,7 +59,7 @@ pub fn inspect(path: &Path) -> Result<PdfInfo, String> {
     })
 }
 
-fn strip(doc: &mut Document) {
+pub(crate) fn strip(doc: &mut Document) {
     doc.trailer.remove(b"Info");
     let clean = |dict: &mut Dictionary| {
         dict.remove(b"Metadata");
@@ -302,14 +302,66 @@ fn rewrite(
     })
 }
 
-pub fn process(input: &Path, opts: &TrimOptions) -> Result<(PathBuf, Option<String>), String> {
-    let mut doc = load(input)?;
-    let signed = doc.objects.values().any(|o| {
+pub(crate) fn is_signed(doc: &Document) -> bool {
+    doc.objects.values().any(|o| {
         o.as_dict()
             .and_then(|d| d.get(b"Type"))
             .and_then(Object::as_name)
             .is_ok_and(|n| n == b"Sig")
-    });
+    })
+}
+
+/// Steps tried in turn when a PDF is still over the size limit: JPEG quality, DPI.
+const STEPS: [(u8, u32); 6] = [
+    (75, 200),
+    (65, 150),
+    (55, 120),
+    (45, 96),
+    (38, 72),
+    (30, 50),
+];
+
+pub fn process(input: &Path, opts: &TrimOptions) -> Result<(PathBuf, Option<String>), String> {
+    let (mut bytes, signed) = build(input, opts)?;
+    let mut note = None;
+    if let (Mode::Target, Ok(cap)) = (opts.mode, crate::video::target_bytes(opts.target_mb)) {
+        for (quality, dpi) in STEPS {
+            if bytes.len() as u64 <= cap {
+                break;
+            }
+            // Never better than what was asked for.
+            let harder = TrimOptions {
+                pdf_quality: opts.pdf_quality.min(quality),
+                pdf_dpi: Some(opts.pdf_dpi.map_or(dpi, |d| d.min(dpi))),
+                ..opts.clone()
+            };
+            let (attempt, _) = build(input, &harder)?;
+            if attempt.len() < bytes.len() {
+                bytes = attempt;
+                note = Some("Pictures reduced to fit".to_string());
+            }
+        }
+        if bytes.len() as u64 > cap {
+            note = Some("Could not get under the size limit".into());
+        }
+    }
+    let output = reserve_output(input, opts.output_dir.as_deref(), "pdf")?;
+    if let Err(e) = fs::write(&output, bytes) {
+        let _ = fs::remove_file(&output);
+        return Err(e.to_string());
+    }
+    let note = if signed {
+        Some("The digital signature is no longer valid".to_string())
+    } else {
+        note
+    };
+    Ok((output, note))
+}
+
+/// One pass over the document with these settings.
+fn build(input: &Path, opts: &TrimOptions) -> Result<(Vec<u8>, bool), String> {
+    let mut doc = load(input)?;
+    let signed = is_signed(&doc);
 
     let lossless = opts.mode == Mode::Strip;
     if opts.strip_metadata || lossless {
@@ -360,14 +412,7 @@ pub fn process(input: &Path, opts: &TrimOptions) -> Result<(PathBuf, Option<Stri
     doc.prune_objects();
     doc.compress();
 
-    let output = reserve_output(input, opts.output_dir.as_deref(), "pdf")?;
-    let saved = fs::File::create(&output)
-        .map_err(|e| e.to_string())
-        .and_then(|mut f| doc.save_modern(&mut f).map_err(|e| e.to_string()));
-    if let Err(e) = saved {
-        let _ = fs::remove_file(&output);
-        return Err(e);
-    }
-    let note = signed.then(|| "The digital signature is no longer valid".to_string());
-    Ok((output, note))
+    let mut bytes = Vec::new();
+    doc.save_modern(&mut bytes).map_err(|e| e.to_string())?;
+    Ok((bytes, signed))
 }

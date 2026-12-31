@@ -11,7 +11,7 @@ use image::codecs::webp::{WebPDecoder, WebPEncoder};
 use image::{DynamicImage, ImageDecoder, ImageFormat as Format, ImageReader};
 use img_parts::{DynImage, ImageEXIF, ImageICC};
 
-use crate::options::{reserve_output, ImageFormat, TrimOptions};
+use crate::options::{reserve_output, ImageFormat, Mode, TrimOptions};
 
 pub fn is_heif(path: &Path) -> bool {
     path.extension()
@@ -239,6 +239,60 @@ fn attach(encoded: Vec<u8>, icc: Option<Vec<u8>>, exif: Option<img_parts::Bytes>
     }
 }
 
+/// Re-encode until the file is at most `cap` bytes: lower the quality first,
+/// then shrink the picture. Returns the smallest attempt if nothing fits.
+fn fit(
+    img: &DynamicImage,
+    format: Format,
+    quality: u8,
+    cap: u64,
+    finish: &dyn Fn(Vec<u8>) -> Vec<u8>,
+) -> Result<(Vec<u8>, Option<String>), String> {
+    // Below this a photo looks worse than a smaller, cleaner one.
+    const FLOOR: u8 = 40;
+    let lossy = matches!(format, Format::Jpeg | Format::WebP);
+    let floor = FLOOR.min(quality);
+    let mut scaled = img.clone();
+    loop {
+        let resized = (scaled.width() != img.width())
+            .then(|| format!("Resized to {}×{} to fit", scaled.width(), scaled.height()));
+        let mut bytes = finish(encode(
+            &scaled,
+            format,
+            if lossy { floor } else { quality },
+        )?);
+        if bytes.len() as u64 <= cap {
+            if !lossy {
+                return Ok((bytes, resized));
+            }
+            // The best quality that still fits.
+            let (mut low, mut high, mut used) = (floor, quality.min(99), floor);
+            while low < high {
+                let middle = (low + high).div_ceil(2);
+                let attempt = finish(encode(&scaled, format, middle)?);
+                if attempt.len() as u64 <= cap {
+                    (bytes, used, low) = (attempt, middle, middle);
+                } else {
+                    high = middle - 1;
+                }
+            }
+            let note = resized
+                .or_else(|| (used < quality).then(|| format!("Quality lowered to {used}% to fit")));
+            return Ok((bytes, note));
+        }
+        if scaled.width().min(scaled.height()) <= 64 {
+            return Ok((bytes, Some("Could not get under the size limit".into())));
+        }
+        let factor = (cap as f64 / bytes.len() as f64).sqrt().clamp(0.3, 0.92);
+        let side = |v: u32| ((f64::from(v) * factor).round() as u32).max(1);
+        scaled = img.resize_exact(
+            side(scaled.width()),
+            side(scaled.height()),
+            image::imageops::FilterType::Lanczos3,
+        );
+    }
+}
+
 pub fn process(input: &Path, opts: &TrimOptions) -> Result<(PathBuf, Option<String>), String> {
     let data = fs::read(input).map_err(|e| e.to_string())?;
     let keep = !opts.strip_metadata;
@@ -274,7 +328,15 @@ pub fn process(input: &Path, opts: &TrimOptions) -> Result<(PathBuf, Option<Stri
     let icc = icc.filter(|p| p.get(16..20) == Some(if gray { b"GRAY" } else { b"RGB " }));
 
     let quality = opts.image_quality.clamp(1, 100);
-    let bytes = attach(encode(&img, target, quality)?, icc, exif);
+    let finish = |encoded| attach(encoded, icc.clone(), exif.clone());
+    let mut bytes = finish(encode(&img, target, quality)?);
+    if let (Mode::Target, Ok(cap)) = (opts.mode, crate::video::target_bytes(opts.target_mb)) {
+        if bytes.len() as u64 > cap {
+            let (smaller, how) = fit(&img, target, quality, cap, &finish)?;
+            bytes = smaller;
+            note = how.or(note);
+        }
+    }
 
     let ext = match target {
         Format::Jpeg => "jpg",

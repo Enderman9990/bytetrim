@@ -5,12 +5,14 @@ mod edit;
 mod estimate;
 mod extras;
 mod ffmpeg;
+mod hidden;
 mod install;
 #[cfg(windows)]
 mod installed;
 mod integrate;
 mod job;
 mod options;
+mod pages;
 mod pdf;
 mod photo;
 mod preview;
@@ -267,6 +269,44 @@ async fn convert_file(
         output_path: output.display().to_string(),
         size_label: probe::format_size(size),
     })
+}
+
+/// The private details a file carries.
+#[tauri::command]
+async fn hidden_data(
+    path: PathBuf,
+    custom_path: Option<String>,
+) -> Result<Vec<hidden::Detail>, String> {
+    let kind = probe::kind_of(&path).ok_or("Unsupported file type")?;
+    let tools = ffmpeg::resolve(custom_path.as_deref());
+    hidden::read(&path, kind, tools.as_ref()).await
+}
+
+#[derive(Serialize)]
+struct PageFiles {
+    files: Vec<Converted>,
+    note: Option<String>,
+}
+
+#[tauri::command]
+async fn pdf_tool(
+    job: pages::PageJob,
+    output_dir: Option<String>,
+    strip: bool,
+) -> Result<PageFiles, String> {
+    let (made, note) = tauri::async_runtime::spawn_blocking(move || {
+        pages::run(&job, output_dir.as_deref(), strip)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let files = made
+        .iter()
+        .map(|file| Converted {
+            output_path: file.display().to_string(),
+            size_label: probe::format_size(fs::metadata(file).map(|m| m.len()).unwrap_or(0)),
+        })
+        .collect();
+    Ok(PageFiles { files, note })
 }
 
 /// Which of these files are still there, for the recent results list.
@@ -782,6 +822,8 @@ pub fn run() {
             inspect_files,
             trim_file,
             existing,
+            hidden_data,
+            pdf_tool,
             cancel_job,
             preview_file,
             preview_video,

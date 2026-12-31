@@ -73,7 +73,7 @@ function ClipInput({ label, value, placeholder, onChange }: { label: string; val
   );
 }
 
-function Row({ estimate, item, index, locked, onRemove, onClip, onPreview, onTimeline, onTools }: { estimate?: Estimate; onTools: () => void; item: Item; index: number; locked: boolean; onRemove: () => void; onClip: (clip: Clip) => void; onPreview?: () => void; onTimeline: () => void }) {
+function Row({ onHidden, estimate, item, index, locked, onRemove, onClip, onPreview, onTimeline, onTools }: { onHidden: () => void; estimate?: Estimate; onTools: () => void; item: Item; index: number; locked: boolean; onRemove: () => void; onClip: (clip: Clip) => void; onPreview?: () => void; onTimeline: () => void }) {
   const [cutting, setCutting] = useState(item.clip !== undefined);
   const cuttable = item.info.kind === "video" || item.info.kind === "audio";
   const [leaving, setLeaving] = useState(false);
@@ -116,15 +116,16 @@ function Row({ estimate, item, index, locked, onRemove, onClip, onPreview, onTim
             </span>
           )}
           {info.metadataTags.length > 0 && (
-            <span
-              className={`inline-flex shrink-0 items-center gap-0.5 rounded border px-1 font-semibold ${
+            <button
+              className={`inline-flex shrink-0 items-center gap-0.5 rounded border px-1 font-semibold transition-colors hover:bg-line ${
                 info.hasGps ? "border-ink text-ink" : "border-line"
               }`}
-              title={info.metadataTags.join(", ")}
+              title={`${info.metadataTags.join(", ")}. Click to see the details.`}
+              onClick={onHidden}
             >
               {info.hasGps && <MapPin size={11} weight="bold" />}
               {info.hasGps ? "GPS" : info.kind === "image" ? "EXIF" : "META"}
-            </span>
+            </button>
           )}
           {problem ? (
             <span className="truncate font-medium text-ink" title={problem}>
@@ -169,6 +170,11 @@ function Row({ estimate, item, index, locked, onRemove, onClip, onPreview, onTim
         )}
         {info.kind === "video" && !info.error && !locked && (
           <button className="icon-btn" title="Video tools: sound, rotate, crop, resize" aria-label="Video tools" onClick={onTools}>
+            <Wrench size={15} />
+          </button>
+        )}
+        {info.kind === "pdf" && !info.error && !locked && (
+          <button className="icon-btn" title="PDF tools: pages, split, join" aria-label="PDF tools" onClick={onTools}>
             <Wrench size={15} />
           </button>
         )}
@@ -223,11 +229,11 @@ function Row({ estimate, item, index, locked, onRemove, onClip, onPreview, onTim
   );
 }
 
-export function Queue(props: { estimates: Record<string, Estimate>; items: Item[]; locked: boolean; onRemove: (id: string) => void; onClip: (id: string, clip: Clip) => void; onPreview?: (id: string) => void; onTimeline: (id: string) => void; onTools: (id: string) => void }) {
+export function Queue(props: { onHidden: (id: string) => void; estimates: Record<string, Estimate>; items: Item[]; locked: boolean; onRemove: (id: string) => void; onClip: (id: string, clip: Clip) => void; onPreview?: (id: string) => void; onTimeline: (id: string) => void; onTools: (id: string) => void }) {
   return (
     <ul className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
       {props.items.map((item, index) => (
-        <Row key={item.id} estimate={props.estimates[item.id]} item={item} index={index} locked={props.locked} onRemove={() => props.onRemove(item.id)} onClip={(clip) => props.onClip(item.id, clip)} onPreview={props.onPreview && (() => props.onPreview?.(item.id))} onTimeline={() => props.onTimeline(item.id)} onTools={() => props.onTools(item.id)} />
+        <Row key={item.id} estimate={props.estimates[item.id]} item={item} index={index} locked={props.locked} onRemove={() => props.onRemove(item.id)} onClip={(clip) => props.onClip(item.id, clip)} onPreview={props.onPreview && (() => props.onPreview?.(item.id))} onTimeline={() => props.onTimeline(item.id)} onTools={() => props.onTools(item.id)} onHidden={() => props.onHidden(item.id)} />
       ))}
     </ul>
   );

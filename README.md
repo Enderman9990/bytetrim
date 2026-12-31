@@ -29,6 +29,7 @@ ByteTrim is free and open source under the [MIT License](LICENSE).
 - **Quality mode** (CRF 18-32), H.264 (CPU or GPU), H.265 and AV1, resolution
   (including automatic) and frame-rate caps, 2-pass encoding.
 - **PDF** compression: image DPI, quality and grayscale.
+- **Size limits for pictures and PDFs** as well, from the same presets.
 - **5-second preview** for video and **before/after compare** for images.
 - **My presets**: save your settings under a name.
 
@@ -38,6 +39,7 @@ ByteTrim is free and open source under the [MIT License](LICENSE).
   as a GIF.
 - **Video tools**: remove the sound or save it as MP3; rotate, mirror, crop and
   resize.
+- **PDF tools**: keep, reorder or delete pages, split a file, or join several.
 - **Convert**: a second tab that turns video, audio and pictures into other
   formats, including every format your FFmpeg can write.
 
@@ -45,6 +47,8 @@ ByteTrim is free and open source under the [MIT License](LICENSE).
 
 - **Metadata wiping**: EXIF, GPS, camera serials, XMP and container tags.
   *Strip only* does it without recompressing.
+- **What's hidden in this file**: see the location, camera and author details
+  before cleaning, and check the cleaned copy afterwards.
 - **Share links**: send results through a temporary Cloudflare tunnel, active
   only while ByteTrim is running.
 
@@ -72,7 +76,8 @@ read.
 
 HEIC is read but not written; it is saved as JPEG unless you only strip it.
 Originals are never changed: results get a new name ending in `_trimmed`,
-`_converted`, `_edited`, `_muted`, `_audio` or `_clip`.
+`_converted`, `_edited`, `_muted`, `_audio`, `_clip`, `_pages`, `_part` or
+`_merged`.
 
 ## Install
 
@@ -139,6 +144,12 @@ grow, keeps its original quality (metadata is still removed). This does not appl
 when you ask for a conversion, such as another format. With **Auto** resolution,
 very low targets shrink the picture and frame rate before giving up, and the
 error tells you the smallest size that would work.
+
+Pictures and PDFs follow the same limit. A picture that is over it gets a
+lower quality first and a smaller size after that (PNG is only resized). A PDF
+gets smaller, more compressed images. If it still cannot fit, ByteTrim saves the
+smallest version and says so: text and drawings in a PDF cannot be shrunk this
+way.
 
 | Preset | Target |
 | --- | --- |

@@ -12,7 +12,8 @@ use tokio_util::sync::CancellationToken;
 use crate::ffmpeg::{self, Tools};
 use crate::options::*;
 use crate::{
-    install, job, pdf, photo, preview, probe, settings, share, shortcut, strip, update, video,
+    hidden, install, job, pages, pdf, photo, preview, probe, settings, share, shortcut, strip,
+    update, video,
 };
 
 fn workdir(name: &str) -> PathBuf {
@@ -1191,4 +1192,222 @@ fn downloaded_tools_are_checked_again_after_a_week() {
     fs::write(dir.join("cloudflared.source"), b"abc").unwrap();
     assert!(!stale(Tool::Cloudflared, &dir, now));
     assert!(stale(Tool::Cloudflared, &dir, now + week));
+}
+
+fn noise(width: u32, height: u32) -> image::RgbImage {
+    let mut seed = 7u32;
+    image::RgbImage::from_fn(width, height, |_, _| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let [r, g, b, _] = seed.to_le_bytes();
+        image::Rgb([r, g, b])
+    })
+}
+
+#[test]
+fn images_are_brought_under_the_size_limit() {
+    let dir = workdir("image-limit");
+    for (ext, mb) in [("jpg", 0.1), ("webp", 0.1), ("png", 0.1), ("jpg", 0.02)] {
+        let input = dir.join(format!("big-{mb}.{ext}"));
+        image::DynamicImage::ImageRgb8(noise(800, 600))
+            .save(&input)
+            .unwrap();
+        let opts = TrimOptions {
+            target_mb: mb,
+            ..options()
+        };
+        let (out, note) = photo::process(&input, &opts).unwrap();
+        let size = fs::metadata(&out).unwrap().len();
+        assert!(
+            size <= video::target_bytes(mb).unwrap(),
+            "{ext} {mb}: {size} {note:?}"
+        );
+        assert!(note.is_some(), "{ext}: the change should be mentioned");
+    }
+}
+
+/// A PDF whose page `n` is `100 + n` points wide, each drawing its own picture
+/// from one list shared by all of them.
+fn numbered_pdf(path: &Path, pages: i64, side: u32) {
+    let mut doc = Document::with_version("1.5");
+    let root = doc.new_object_id();
+    let mut shared = lopdf::Dictionary::new();
+    let mut kids = Vec::new();
+    for n in 1..=pages {
+        let jpeg = photo::encode(&noise(side, side).into(), image::ImageFormat::Jpeg, 95).unwrap();
+        let picture = doc.add_object(Stream::new(
+            dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => side as i64,
+            "Height" => side as i64, "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+            "Filter" => "DCTDecode", "Marker" => n },
+            jpeg,
+        ));
+        shared.set(format!("Im{n}"), picture);
+    }
+    let shared = doc.add_object(dictionary! { "XObject" => shared });
+    for n in 1..=pages {
+        let draw = doc.add_object(Stream::new(
+            dictionary! {},
+            format!("q 100 0 0 100 0 0 cm /Im{n} Do Q").into_bytes(),
+        ));
+        let page = doc.add_object(dictionary! { "Type" => "Page", "Parent" => root,
+        "Contents" => draw });
+        kids.push(Object::from(page));
+    }
+    // Size and resources are inherited, which moving a page must not lose.
+    for (n, kid) in kids.iter().enumerate() {
+        let page = doc.get_dictionary_mut(kid.as_reference().unwrap()).unwrap();
+        page.set(
+            "MediaBox",
+            vec![0.into(), 0.into(), (101 + n as i64).into(), 200.into()],
+        );
+    }
+    doc.objects.insert(
+        root,
+        Object::Dictionary(
+            dictionary! { "Type" => "Pages", "Count" => pages, "Kids" => kids,
+            "Resources" => shared },
+        ),
+    );
+    let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => root });
+    let info = doc.add_object(dictionary! { "Author" => Object::string_literal("SecretAuthor") });
+    doc.trailer.set("Root", catalog);
+    doc.trailer.set("Info", info);
+    doc.save(path).unwrap();
+}
+
+fn widths(path: &Path) -> Vec<i64> {
+    let doc = Document::load(path).unwrap();
+    doc.get_pages()
+        .into_values()
+        .map(|id| {
+            let page = doc.get_dictionary(id).unwrap();
+            let media = page.get(b"MediaBox").unwrap().as_array().unwrap();
+            media[2].as_i64().unwrap()
+        })
+        .collect()
+}
+
+/// Which of the numbered pictures are still anywhere in the file.
+fn pictures(path: &Path) -> Vec<i64> {
+    let doc = Document::load(path).unwrap();
+    let mut found: Vec<i64> = doc
+        .objects
+        .values()
+        .filter_map(|o| o.as_stream().ok()?.dict.get(b"Marker").ok()?.as_i64().ok())
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+#[test]
+fn pdf_pages_can_be_kept_reordered_split_and_joined() {
+    let dir = workdir("pdf-pages");
+    let input = dir.join("doc.pdf");
+    numbered_pdf(&input, 4, 40);
+    let job = |pages: &str| pages::PageJob::Pages {
+        path: input.clone(),
+        pages: pages.into(),
+    };
+
+    let (made, _) = pages::run(&job("3, 1-2"), None, true).unwrap();
+    assert_eq!(widths(&made[0]), [103, 101, 102]);
+    // The deleted page's picture must really be gone.
+    assert_eq!(pictures(&made[0]), [1, 2, 3]);
+    assert!(pdf::inspect(&made[0]).unwrap().tags.is_empty());
+
+    let (made, _) = pages::run(&job("2,2"), None, false).unwrap();
+    assert_eq!(widths(&made[0]), [102, 102]);
+
+    let split = pages::PageJob::Split {
+        path: input.clone(),
+        every: 3,
+    };
+    let (parts, _) = pages::run(&split, None, true).unwrap();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(widths(&parts[0]), [101, 102, 103]);
+    assert_eq!(widths(&parts[1]), [104]);
+    assert_eq!(pictures(&parts[1]), [4]);
+
+    let merge = pages::PageJob::Merge {
+        paths: vec![parts[1].clone(), parts[0].clone()],
+    };
+    let (joined, _) = pages::run(&merge, None, true).unwrap();
+    assert_eq!(widths(&joined[0]), [104, 101, 102, 103]);
+    assert_eq!(pictures(&joined[0]), [1, 2, 3, 4]);
+
+    for bad in ["0", "5", "x", "", "1-9"] {
+        assert!(pages::run(&job(bad), None, true).is_err(), "{bad:?}");
+    }
+    let too_big = pages::PageJob::Split {
+        path: input.clone(),
+        every: 4,
+    };
+    assert!(pages::run(&too_big, None, true).is_err());
+}
+
+#[test]
+fn pdfs_are_brought_under_the_size_limit() {
+    let dir = workdir("pdf-limit");
+    let input = dir.join("scan.pdf");
+    numbered_pdf(&input, 3, 700);
+    let before = fs::metadata(&input).unwrap().len();
+    let cap = video::target_bytes(0.2).unwrap();
+    assert!(before > cap);
+    let opts = TrimOptions {
+        target_mb: 0.2,
+        ..options()
+    };
+    let (out, note) = pdf::process(&input, &opts).unwrap();
+    assert!(fs::metadata(&out).unwrap().len() <= cap, "{note:?}");
+    assert_eq!(widths(&out).len(), 3);
+
+    let hopeless = TrimOptions {
+        target_mb: 0.001,
+        ..options()
+    };
+    let (_, note) = pdf::process(&input, &hopeless).unwrap();
+    assert_eq!(note.as_deref(), Some("Could not get under the size limit"));
+}
+
+#[tokio::test]
+async fn hidden_details_are_shown_and_then_gone() {
+    let dir = workdir("hidden");
+    let no_tools = String::new();
+    let photo_in = dir.join("photo.jpg");
+    tagged_jpeg(&photo_in);
+    let pdf_in = dir.join("doc.pdf");
+    numbered_pdf(&pdf_in, 1, 40);
+
+    let read = |path: PathBuf| {
+        let kind = probe::kind_of(&path).unwrap();
+        let no_tools = no_tools.clone();
+        async move { hidden::read(&path, kind, Err(&no_tools)).await.unwrap() }
+    };
+    let found = read(photo_in.clone()).await;
+    let value = |label: &str| {
+        found
+            .iter()
+            .find(|d| d.label == label)
+            .map(|d| d.value.clone())
+    };
+    assert_eq!(value("Camera make").as_deref(), Some("SecretCam"));
+    let (cleaned, _) = photo::process(&photo_in, &options()).unwrap();
+    assert!(read(cleaned).await.is_empty());
+
+    let found = read(pdf_in.clone()).await;
+    assert!(found
+        .iter()
+        .any(|d| d.label == "Author" && d.value == "SecretAuthor"));
+    let (cleaned, _) = pdf::process(&pdf_in, &options()).unwrap();
+    assert!(read(cleaned).await.is_empty());
+
+    let tags = serde_json::json!({
+        "format": { "tags": { "major_brand": "isom", "encoder": "Lavf", "title": "Trip",
+            "location": "+51.5-000.1/" } },
+        "streams": [{ "tags": { "handler_name": "VideoHandler" } }]
+    });
+    let found = hidden::media_details(&tags);
+    assert_eq!(found[0].label, "location");
+    assert_eq!(found.len(), 2, "{found:?}");
 }

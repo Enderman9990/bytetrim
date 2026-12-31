@@ -3,6 +3,8 @@ import { ImagePreviewDialog } from "./components/ImagePreviewDialog";
 import { Presets, type Preset } from "./components/Presets";
 import { Timeline } from "./components/Timeline";
 import { VideoTools } from "./components/VideoTools";
+import { PdfTools } from "./components/PdfTools";
+import { HiddenDialog } from "./components/HiddenDialog";
 import { PreviewDialog } from "./components/PreviewDialog";
 import { CloseDialog } from "./components/CloseDialog";
 import { UpdateDialog, type Update } from "./components/UpdateDialog";
@@ -84,6 +86,7 @@ export default function App() {
   const [recent, setRecent] = useState(false);
   const started = useRef(0);
   const [tools, setTools] = useState<Item | null>(null);
+  const [hidden, setHidden] = useState<Item | null>(null);
   // Effects only run if the screen drew, so this tells the backend it did.
   useEffect(() => {
     invoke("ui_ready").catch(console.warn);
@@ -520,7 +523,11 @@ export default function App() {
         />
       )}
 
-      {tools && <VideoTools item={tools} options={options} customPath={ffmpegPath} onClose={() => setTools(null)} />}
+      {tools?.info.kind === "video" && <VideoTools item={tools} options={options} customPath={ffmpegPath} onClose={() => setTools(null)} />}
+      {tools?.info.kind === "pdf" && (
+        <PdfTools item={tools} others={items.filter((i) => i.info.kind === "pdf" && !i.info.error)} options={options} onClose={() => setTools(null)} />
+      )}
+      {hidden && <HiddenDialog item={hidden} customPath={ffmpegPath} onClose={() => setHidden(null)} />}
 
       {previewing?.item.info.kind === "image" && (
         <ImagePreviewDialog item={previewing.item} options={previewing.options} onClose={() => setPreviewing(null)} />
@@ -628,6 +635,7 @@ export default function App() {
               }
               onTimeline={(id) => setTimeline(items.find((i) => i.id === id) ?? null)}
               onTools={(id) => setTools(items.find((i) => i.id === id) ?? null)}
+              onHidden={(id) => setHidden(items.find((i) => i.id === id) ?? null)}
               onRemove={(id) => setItems((l) => l.filter((i) => i.id !== id))}
               // A new cut makes the previous result stale.
               onClip={(id, clip) => update(id, { clip, status: "ready", result: undefined, error: undefined })}
@@ -665,7 +673,7 @@ export default function App() {
             <button
               key={p.name}
               className={`btn h-10 flex-col gap-0 ${on ? "btn-preset" : ""}`}
-              title={`Keep each video or audio file under ${p.mb} MB`}
+              title={`Keep each file under ${p.mb} MB`}
               aria-pressed={on}
               onClick={() => {
                 setCustomMb("");
