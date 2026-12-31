@@ -26,6 +26,8 @@ jobs:
         run: |
           awk -v want="## ${GITHUB_REF_NAME#v}" '$0 == want {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
           grep -q . notes.md
+          # SignPath requires the policy to be linked where people download.
+          printf '\n[Code signing policy](%s#code-signing-policy)\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" >> notes.md
 
       - uses: actions/download-artifact@v8
         with:
