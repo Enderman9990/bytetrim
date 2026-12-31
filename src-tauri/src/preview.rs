@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
@@ -12,6 +13,7 @@ use crate::ffmpeg::{self, Tools};
 use crate::job;
 use crate::options::{Mode, TrimOptions};
 use crate::probe::{self, Kind};
+use crate::temp;
 use crate::video::{self, Progress};
 
 #[derive(Debug, Serialize)]
@@ -34,13 +36,14 @@ const PLAYABLE: (&str, &str) = if cfg!(target_os = "linux") {
     ("mp4", "video/mp4")
 };
 
-fn root() -> PathBuf {
-    std::env::temp_dir().join(format!("bytetrim-preview-{}", std::process::id()))
-}
+/// Where the current preview's files are.
+static ROOT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// Delete every preview file.
 pub fn clear() {
-    let _ = fs::remove_dir_all(root());
+    if let Some(root) = ROOT.lock().unwrap().take() {
+        let _ = fs::remove_dir_all(root);
+    }
 }
 
 /// The playable file for `which`, "before" or "after".
@@ -48,7 +51,8 @@ pub fn file(id: u64, which: &str) -> Result<PathBuf, String> {
     if which != "before" && which != "after" {
         return Err("Unknown preview".into());
     }
-    Ok(root()
+    let root = ROOT.lock().unwrap().clone().ok_or("The preview is gone")?;
+    Ok(root
         .join(id.to_string())
         .join(format!("{which}.{}", PLAYABLE.0)))
 }
@@ -128,8 +132,10 @@ pub async fn make(
     }
     clear();
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = root().join(id.to_string());
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let root = temp::private_dir(&std::env::temp_dir(), "preview")?;
+    *ROOT.lock().unwrap() = Some(root.clone());
+    let dir = root.join(id.to_string());
+    fs::create_dir(&dir).map_err(|e| e.to_string())?;
 
     let size = fs::metadata(input).map_err(|e| e.to_string())?.len();
     let kept = job::already_fits(Kind::Video, opts, size);

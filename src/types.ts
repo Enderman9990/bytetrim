@@ -110,6 +110,12 @@ export const EXTENSIONS = [
   "pdf",
 ];
 
+export interface ShareStatus {
+  downloads: number;
+  expiresAt: number | null;
+  expired: boolean;
+}
+
 export interface ShareLinks {
   localUrl: string;
   publicUrl: string | null;

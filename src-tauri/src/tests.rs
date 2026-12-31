@@ -499,7 +499,7 @@ async fn share_serves_only_the_chosen_files() {
     let file = dir.join("hello world.txt");
     fs::write(&file, "0123456789").unwrap();
     fs::write(dir.join("private.txt"), "secret").unwrap();
-    let server = share::serve(vec![file]).await.unwrap();
+    let server = share::serve(vec![file], None).await.unwrap();
     let url = server.url.clone();
     let base = format!("/{}", url.split('/').nth(3).unwrap());
 
@@ -525,6 +525,27 @@ async fn share_serves_only_the_chosen_files() {
             "{path}"
         );
     }
+    // The whole file and its last piece count; a middle piece does not.
+    assert_eq!(server.stats.status().downloads, 1);
+    http(&url, &format!("{base}/0"), "Range: bytes=5-\r\n").await;
+    assert_eq!(server.stats.status().downloads, 2);
+
+    server.stats.last_for(Some(std::time::Duration::ZERO));
+    assert!(server.stats.status().expired);
+    for path in [format!("{base}/"), format!("{base}/0")] {
+        let gone = http(&url, &path, "").await;
+        assert!(
+            gone.starts_with("HTTP/1.1 410") && !gone.contains("0123456789"),
+            "{gone}"
+        );
+    }
+    assert!(http(&url, "/wrong/0", "").await.starts_with("HTTP/1.1 404"));
+    server
+        .stats
+        .last_for(Some(std::time::Duration::from_secs(60)));
+    assert!(http(&url, &format!("{base}/0"), "")
+        .await
+        .ends_with("0123456789"));
     drop(server);
 }
 
@@ -599,7 +620,7 @@ async fn update_replaces_the_app_only_when_the_checksum_matches() {
     tar.into_inner().unwrap().finish().unwrap();
     let tarred = fs::read(&archive).unwrap();
 
-    let server = share::serve(vec![asset, archive]).await.unwrap();
+    let server = share::serve(vec![asset, archive], None).await.unwrap();
     let release = |index: usize, sha256: String| update::Release {
         version: "9.9.9".into(),
         url: format!("{}{index}", server.url),

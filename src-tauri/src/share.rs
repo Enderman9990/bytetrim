@@ -7,8 +7,9 @@
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -20,9 +21,54 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use crate::ffmpeg;
 use crate::probe::format_size;
 
+/// What the running share has done and how long it has left.
+#[derive(Default)]
+pub struct Stats {
+    /// Downloads that reached the last byte of a file.
+    downloads: AtomicU64,
+    /// Wall clock, so time asleep counts. None lasts until sharing stops.
+    expires: Mutex<Option<SystemTime>>,
+}
+
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub downloads: u64,
+    /// Milliseconds since 1970.
+    pub expires_at: Option<u64>,
+    pub expired: bool,
+}
+
+impl Stats {
+    /// Count the link's life from now.
+    pub fn last_for(&self, lifetime: Option<Duration>) {
+        *self.expires.lock().unwrap() = lifetime.map(|t| SystemTime::now() + t);
+    }
+
+    fn expired(&self) -> bool {
+        self.expires
+            .lock()
+            .unwrap()
+            .is_some_and(|end| SystemTime::now() >= end)
+    }
+
+    pub fn status(&self) -> Status {
+        // Copied out, so the lock is free again before expired() takes it.
+        let expires = *self.expires.lock().unwrap();
+        Status {
+            downloads: self.downloads.load(Ordering::Relaxed),
+            expires_at: expires
+                .and_then(|end| end.duration_since(UNIX_EPOCH).ok())
+                .map(|since| since.as_millis() as u64),
+            expired: self.expired(),
+        }
+    }
+}
+
 pub struct Server {
     pub url: String,
     pub port: u16,
+    pub stats: Arc<Stats>,
     /// Dropping the server stops it and every download in progress.
     _stop: DropGuard,
 }
@@ -33,7 +79,7 @@ fn token() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-pub async fn serve(files: Vec<PathBuf>) -> Result<Server, String> {
+pub async fn serve(files: Vec<PathBuf>, lifetime: Option<Duration>) -> Result<Server, String> {
     if files.is_empty() || !files.iter().all(|f| f.is_file()) {
         return Err("Nothing to share, or a file has been moved".into());
     }
@@ -46,6 +92,9 @@ pub async fn serve(files: Vec<PathBuf>) -> Result<Server, String> {
     let stop = CancellationToken::new();
     let (files, token, stopped) = (Arc::new(files), Arc::new(token), stop.clone());
     let slots = Arc::new(Semaphore::new(32));
+    let stats = Arc::new(Stats::default());
+    stats.last_for(lifetime);
+    let kept = stats.clone();
     tauri::async_runtime::spawn(async move {
         loop {
             let accepted = tokio::select! {
@@ -57,10 +106,11 @@ pub async fn serve(files: Vec<PathBuf>) -> Result<Server, String> {
                 continue;
             };
             let (files, token, stopped) = (files.clone(), token.clone(), stopped.clone());
+            let stats = kept.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::select! {
                     _ = stopped.cancelled() => {}
-                    _ = answer(stream, &files, &token) => {}
+                    _ = answer(stream, &files, &token, &stats) => {}
                 }
                 drop(slot);
             });
@@ -69,6 +119,7 @@ pub async fn serve(files: Vec<PathBuf>) -> Result<Server, String> {
     Ok(Server {
         url,
         port,
+        stats,
         _stop: stop.drop_guard(),
     })
 }
@@ -145,7 +196,12 @@ Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Option
     stream.write_all(text.as_bytes()).await
 }
 
-async fn answer(mut stream: TcpStream, files: &[PathBuf], token: &str) -> std::io::Result<()> {
+async fn answer(
+    mut stream: TcpStream,
+    files: &[PathBuf],
+    token: &str,
+    stats: &Stats,
+) -> std::io::Result<()> {
     let mut request = Vec::new();
     let mut buffer = [0u8; 1024];
     while !request.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -171,6 +227,17 @@ async fn answer(mut stream: TcpStream, files: &[PathBuf], token: &str) -> std::i
         .and_then(|p| p.strip_prefix(token))
         .filter(|r| r.is_empty() || r.starts_with('/'))
         .map(|r| r.trim_start_matches('/'));
+    // Only someone who holds the link learns that it has expired. A download
+    // already running is left to finish.
+    if rest.is_some() && stats.expired() {
+        let text = "This link has expired.";
+        let kind = "Content-Type: text/plain; charset=utf-8\r\n";
+        head(&mut stream, "410 Gone", text.len() as u64, kind).await?;
+        if method == "GET" {
+            stream.write_all(text.as_bytes()).await?;
+        }
+        return stream.shutdown().await;
+    }
     let file = match rest {
         Some("") => {
             let page = index_page(files, token);
@@ -210,7 +277,11 @@ Content-Disposition: attachment; filename*=UTF-8''{}\r\n",
     if method == "GET" {
         file.seek(SeekFrom::Start(start)).await?;
         let mut reader = BufReader::with_capacity(256 * 1024, file.take(length));
-        tokio::io::copy_buf(&mut reader, &mut stream).await?;
+        let sent = tokio::io::copy_buf(&mut reader, &mut stream).await?;
+        // Resumed and split downloads count once, on the piece with the end.
+        if sent == length && start + length == size {
+            stats.downloads.fetch_add(1, Ordering::Relaxed);
+        }
     }
     stream.shutdown().await
 }

@@ -7,6 +7,26 @@ permissions:
   contents: read
 
 jobs:
+  # Fails on a Rust package with a known vulnerability, which also holds back a
+  # release. "Unmaintained" notices are listed but do not fail.
+  audit:
+    name: Rust dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      AUDIT: 0.23.0
+      AUDIT_SHA256: b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check for known vulnerabilities
+        run: |
+          file="cargo-audit-x86_64-unknown-linux-gnu-v$AUDIT.tgz"
+          curl -fsSL -o "$RUNNER_TEMP/$file" "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$AUDIT/$file"
+          echo "$AUDIT_SHA256  $RUNNER_TEMP/$file" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP"
+          "$(find "$RUNNER_TEMP" -type f -name cargo-audit | head -1)" audit --file src-tauri/Cargo.lock
+
   build:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}

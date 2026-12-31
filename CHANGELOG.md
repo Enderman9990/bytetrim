@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.9
+
+- Share links now expire: after 1 day unless you pick 1 hour or "until ByteTrim closes".
+- The share window shows how many downloads there have been.
+- Preview and working files are kept in folders other users on the computer cannot open.
+- Releases are now checked for Rust packages with known vulnerabilities.
+
 ## 1.0.8
 
 - Recent results: the last files ByteTrim made, ready to drag out, copy or show in their folder.

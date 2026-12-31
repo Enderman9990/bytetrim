@@ -40,14 +40,32 @@ jobs:
 
   # Opens a pull request on microsoft/winget-pkgs for the new version. It can only
   # update a package that is already listed there.
+  #
+  # This job holds a token, so it runs one released binary, pinned by checksum,
+  # and no third-party action.
   winget:
     needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions: {}
+    env:
+      GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+      KOMAC: 2.17.2
+      KOMAC_SHA256: b03b020eec98acfb0b53e284a6e21815b884be33de6785b97e7a120f0e748966
     steps:
-      - uses: vedantmgoyal9/winget-releaser@main
-        with:
-          identifier: Enderman9990.ByteTrim
-          installers-regex: 'x64-setup\.exe$'
-          release-tag: ${{ github.ref_name }}
-          token: ${{ secrets.WINGET_TOKEN }}
+      - name: Submit to winget
+        run: |
+          if [ -z "$GITHUB_TOKEN" ]; then
+            echo "::notice::WINGET_TOKEN is not set, so winget was not updated."
+            exit 0
+          fi
+          file="komac-$KOMAC-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL -o "$file" "https://github.com/russellbanks/Komac/releases/download/v$KOMAC/$file"
+          echo "$KOMAC_SHA256  $file" | sha256sum -c -
+          mkdir tool && tar -xzf "$file" -C tool
+          komac=$(find tool -type f -name komac | head -1)
+          chmod +x "$komac"
+          version="${GITHUB_REF_NAME#v}"
+          "$komac" sync-fork
+          "$komac" update Enderman9990.ByteTrim --version "$version" --submit \
+            --urls "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/ByteTrim_${version}_x64-setup.exe"

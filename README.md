@@ -226,7 +226,8 @@ Animated images are not supported, and only the first page of a TIFF is kept.
 ## Sharing
 
 A share link is public: anyone who has it can download those files while
-ByteTrim is open and sharing. The address contains a random token. Press
+ByteTrim is open and sharing, until the link expires. It lasts 1 day unless you
+pick 1 hour or "until ByteTrim closes", and the window counts the downloads. The address contains a random token. Press
 **Stop sharing** when you are done. Speed depends on your upload connection;
 Cloudflare's quick tunnels carry no uptime guarantee.
 

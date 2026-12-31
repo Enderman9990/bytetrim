@@ -1,6 +1,6 @@
 [package]
 name = "bytetrim"
-version = "1.0.8"
+version = "1.0.9"
 description = "Fast, lightweight desktop media compressor and privacy metadata wiper"
 authors = ["Enderman9990 <228617713+Enderman9990@users.noreply.github.com>"]
 license = "MIT"
@@ -38,7 +38,7 @@ tokio = { version = "1", features = ["process", "io-util", "sync", "rt", "macros
 tokio-util = "0.7.20"
 ureq = "3"
 webp = "0.3.1"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

@@ -3,7 +3,6 @@
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -126,13 +125,7 @@ fn viewable(path: &Path) -> Result<String, String> {
 /// Compress a copy into the preview folder and return both pictures.
 pub fn image_preview(input: &Path, opts: &TrimOptions) -> Result<ImagePreview, String> {
     // Its own folder: video previews clear theirs whenever one starts.
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "bytetrim-image-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = crate::temp::private_dir(&std::env::temp_dir(), "image")?;
     let result = compare(input, opts, &dir);
     let _ = fs::remove_dir_all(&dir);
     result

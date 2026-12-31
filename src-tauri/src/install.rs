@@ -98,7 +98,9 @@ fn unzip(archive: &Path, dir: &Path, names: &[String]) -> Result<(), String> {
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index).map_err(|e| e.to_string())?;
         // Only the bare file name is used, so archive paths cannot escape.
-        let base = entry.name().rsplit('/').next().unwrap_or("").to_string();
+        let name = entry.name().map_err(|e| e.to_string())?;
+        let base = name.rsplit('/').next().unwrap_or("").to_string();
+        drop(name);
         if names.contains(&base) {
             install(&mut entry, dir, &base)?;
             found += 1;

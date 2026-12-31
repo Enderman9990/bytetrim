@@ -19,6 +19,7 @@ mod settings;
 mod share;
 mod shortcut;
 mod strip;
+mod temp;
 mod update;
 mod video;
 mod window;
@@ -461,7 +462,7 @@ async fn install_tools(app: AppHandle, installing: State<'_, Installing>) -> Res
 
 /// The running share; dropping it stops both the server and the tunnel.
 struct Share {
-    _server: share::Server,
+    server: share::Server,
     _tunnel: Option<tokio::process::Child>,
 }
 
@@ -480,10 +481,12 @@ struct ShareLinks {
 async fn start_share(
     sharing: State<'_, Sharing>,
     paths: Vec<String>,
+    minutes: u64,
 ) -> Result<ShareLinks, String> {
     let mut current = sharing.0.lock().await;
     *current = None;
-    let server = share::serve(paths.into_iter().map(PathBuf::from).collect()).await?;
+    let files = paths.into_iter().map(PathBuf::from).collect();
+    let server = share::serve(files, lifetime(minutes)).await?;
     let tunnel = match ffmpeg::find("cloudflared") {
         Some(program) => share::tunnel(&program, server.port).await,
         None => Err("cloudflared is not installed yet".into()),
@@ -499,10 +502,29 @@ async fn start_share(
         error,
     };
     *current = Some(Share {
-        _server: server,
+        server,
         _tunnel: child,
     });
     Ok(links)
+}
+
+/// Zero means until sharing stops.
+fn lifetime(minutes: u64) -> Option<std::time::Duration> {
+    (minutes > 0).then(|| std::time::Duration::from_secs(minutes.min(60 * 24 * 365) * 60))
+}
+
+#[tauri::command]
+async fn share_status(sharing: State<'_, Sharing>) -> Result<Option<share::Status>, String> {
+    let current = sharing.0.lock().await;
+    Ok(current.as_ref().map(|s| s.server.stats.status()))
+}
+
+#[tauri::command]
+async fn share_lifetime(sharing: State<'_, Sharing>, minutes: u64) -> Result<(), String> {
+    if let Some(share) = sharing.0.lock().await.as_ref() {
+        share.server.stats.last_for(lifetime(minutes));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -767,6 +789,8 @@ pub fn run() {
             close_preview,
             install_tools,
             start_share,
+            share_status,
+            share_lifetime,
             stop_share,
             update_app,
             restart_app,

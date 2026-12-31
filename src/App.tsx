@@ -35,6 +35,7 @@ import {
   type FileInfo,
   type Item,
   type ShareLinks,
+  type ShareStatus,
   type TrimResult,
   parseTime,
   tuning,
@@ -73,6 +74,8 @@ export default function App() {
   const [toolError, setToolError] = useState<string | null>(null);
   const [share, setShare] = useState<{ links: ShareLinks | null } | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [shareMinutes, setShareMinutes] = useStored("bytetrim.shareMinutes", 1440);
+  const [shareStatus, setShareStatus] = useState<ShareStatus | null>(null);
   const [seenTutorial, setSeenTutorial] = useStored("bytetrim.seenTutorial", false);
   const [presets, setPresets] = useStored<Preset[]>("bytetrim.presets", []);
   const [contextMenu, setContextMenu] = useStored("bytetrim.contextMenu", true);
@@ -259,7 +262,7 @@ export default function App() {
     setShare({ links: null });
     const paths = items.flatMap((i) => (i.result ? [i.result.outputPath] : []));
     try {
-      const links = await invoke<ShareLinks>("start_share", { paths });
+      const links = await invoke<ShareLinks>("start_share", { paths, minutes: shareMinutes });
       setShare((s) => s && { links });
     } catch (e) {
       setShare(null);
@@ -267,6 +270,20 @@ export default function App() {
       setNotice(String(e));
     }
   };
+  const changeShareMinutes = async (minutes: number) => {
+    setShareMinutes(minutes);
+    await invoke("share_lifetime", { minutes });
+    setShareStatus(await invoke<ShareStatus | null>("share_status"));
+  };
+  // Downloads and expiry are the backend's to know; ask while a link is up.
+  const linked = !!share?.links;
+  useEffect(() => {
+    if (!linked) return setShareStatus(null);
+    const ask = () => invoke<ShareStatus | null>("share_status").then(setShareStatus).catch(console.warn);
+    ask();
+    const timer = setInterval(ask, 2000);
+    return () => clearInterval(timer);
+  }, [linked]);
   const stopShare = () => {
     setShare(null);
     setShareOpen(false);
@@ -721,7 +738,7 @@ export default function App() {
       </div>
 
       <Presence show={share !== null && shareOpen}>
-        <ShareDialog links={share?.links ?? null} onStop={stopShare} onClose={() => setShareOpen(false)} />
+        <ShareDialog links={share?.links ?? null} status={shareStatus} minutes={shareMinutes} onMinutes={changeShareMinutes} onStop={stopShare} onClose={() => setShareOpen(false)} />
       </Presence>
       <Presence show={!seenTutorial}>
         <Tutorial onClose={() => setSeenTutorial(true)} />
