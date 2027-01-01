@@ -44,8 +44,8 @@ const until = async (check, what) => {
 shot("1-start");
 // A noisy picture, so there is something to shrink, and a one-page PDF with an author.
 await js(`(async () => {
-  const c = document.createElement("canvas"); c.width = c.height = 1600;
-  const g = c.getContext("2d"), d = g.createImageData(1600, 1600);
+  const c = document.createElement("canvas"); c.width = c.height = 2200;
+  const g = c.getContext("2d"), d = g.createImageData(2200, 2200);
   for (let i = 0; i < d.data.length; i++) d.data[i] = i % 4 === 3 ? 255 : Math.random() * 256;
   g.putImageData(d, 0, 0);
   const png = await new Promise(r => c.toBlob(r, "image/png"));
@@ -65,7 +65,10 @@ await until((t) => t.includes("noise.png") && t.includes("letter.pdf") && !t.inc
 await click("9.5 MB");
 await click("Shrink");
 await until((t) => (t.match(/→/g) || []).length === 2, "both results");
-console.log(await text());
+const after = await text();
+console.log(after);
+const [, before, now] = after.match(/noise\.png\s+([\d.]+) MB → ([\d.]+) MB/) ?? [];
+if (!(Number(before) > 9.5 && Number(now) <= 9.5)) throw new Error(`The picture did not shrink under 9.5 MB: ${before} -> ${now}`);
 shot("2-shrunk");
 await js(`[...document.querySelectorAll('button')].filter(b => b.innerText.includes("hidden") && b.closest("li"))[1].click()`);
 await until((t) => t.includes("Test Person") && t.includes("In the cleaned copy"), "the PDF's author");
