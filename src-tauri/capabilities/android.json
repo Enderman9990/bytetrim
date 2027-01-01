@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "android",
+  "description": "The Android screen",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-save"]
+}

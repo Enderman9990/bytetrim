@@ -1,0 +1,81 @@
+name: Android
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [android]
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Create the Android project
+        run: |
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npm run tauri android init -- --ci
+          npm run tauri icon app-icon.svg
+      - name: Build the emulator copy
+        run: |
+          npm run tauri android build -- --debug --apk --target x86_64
+          cp "$(find src-tauri/gen/android -name '*debug*.apk' | head -1)" "$RUNNER_TEMP/test.apk"
+      - name: Build the phone copy
+        run: |
+          rm -rf src-tauri/gen/android/app/build/outputs
+          npm run tauri android build -- --apk --target aarch64
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          apk="$(find src-tauri/gen/android/app/build/outputs -name '*.apk' | head -1)"
+          # A throwaway key: enough to install and try, not for releases.
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass testonly -keypass testonly \
+            -alias test -keyalg RSA -keysize 2048 -validity 60 -dname CN=test
+          mkdir out
+          "$tools/zipalign" -p 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:testonly \
+            --out out/bytetrim-android-arm64-test.apk "$RUNNER_TEMP/aligned.apk"
+          ls -l out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bytetrim-android
+          path: out/*.apk
+          if-no-files-found: error
+      - name: Allow the emulator to use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          script: |
+            adb install "$RUNNER_TEMP/test.apk"
+            node packaging/android/drive.mjs || { adb logcat -d | grep -iE 'bytetrim|rust|tauri|AndroidRuntime|chromium' | tail -80; exit 1; }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screens
+          path: shots/*.png
+          if-no-files-found: warn
