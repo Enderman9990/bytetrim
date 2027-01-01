@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ByteTrim
+Comment=Media compressor and privacy metadata wiper
+Exec=bytetrim %F
+Icon=bytetrim
+Terminal=false
+Categories=Utility;AudioVideo;
+StartupWMClass=bytetrim

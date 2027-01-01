@@ -1,0 +1,38 @@
+# Maintainer: Enderman9990 <228617713+Enderman9990@users.noreply.github.com>
+
+pkgname=bytetrim
+pkgver=1.11.0
+pkgrel=1
+pkgdesc="Media compressor and privacy metadata wiper"
+arch=('x86_64')
+url="https://github.com/Enderman9990/bytetrim"
+license=('MIT')
+depends=('cairo' 'dbus' 'ffmpeg' 'gcc-libs' 'gdk-pixbuf2' 'glib2' 'glibc' 'gtk3'
+         'hicolor-icon-theme' 'libayatana-appindicator' 'libsoup3' 'webkit2gtk-4.1')
+makedepends=('cargo' 'nodejs' 'npm')
+optdepends=('cloudflared: share links')
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        'bytetrim.desktop')
+sha256sums=('fd931c9aa00d805dd873a174c2e707ed8f9880595c5fc7935b6eef54c76fc38d'
+            '1617397eba79212ddd018099060a1cc422d2df0c07f1cea165f660b82bf7170f')
+
+build() {
+  cd "$pkgname-$pkgver"
+  export CARGO_HOME="$srcdir/cargo-home"
+  npm ci --cache "$srcdir/npm-cache"
+  npm run tauri build -- --no-bundle
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  # Outside /usr/bin so the app's own updater stays off; pacman does updates.
+  install -Dm755 src-tauri/target/release/bytetrim "$pkgdir/opt/bytetrim/bytetrim"
+  install -d "$pkgdir/usr/bin"
+  ln -s /opt/bytetrim/bytetrim "$pkgdir/usr/bin/bytetrim"
+  install -Dm644 "$srcdir/bytetrim.desktop" "$pkgdir/usr/share/applications/bytetrim.desktop"
+  install -Dm644 src-tauri/icons/32x32.png "$pkgdir/usr/share/icons/hicolor/32x32/apps/bytetrim.png"
+  install -Dm644 src-tauri/icons/128x128.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/bytetrim.png"
+  install -Dm644 src-tauri/icons/128x128@2x.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/bytetrim.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
